@@ -9,30 +9,82 @@ import (
 )
 
 type IConnection interface {
-	WriteDatagram(datagram IDatagram, safe bool)
-	ProcessDatagram(data []byte, safe bool)
-	OnDead(safe bool) // Called when the KeepAliveTimeout is reached before deletion of this connection.
-	GetKeepAliveTimeout(safe bool) float32
-	GetClientAddress(safe bool) *net.UDPAddr
-
-	SetKeepAliveTimer(timer *time.Timer, safe bool)
-	GetKeepAliveTimer(safe bool) *time.Timer
+	Establish()
+	ProcessDatagram(data []byte)
+	WriteDatagram(datagram IDatagram)
+	WriteAcknowledgedDatagram(datagram IDatagram, retries int) bool
 }
 
-/* Common Connection */
-
-type Connection struct {
+type IntegrationModuleConnection struct {
 	sync.Mutex
 	UDPConn           *net.UDPConn
-	ClientAddress     *net.UDPAddr
+	ServerAddress     *net.UDPAddr
 	NextSendIndex     int
 	LastReceivedIndex int
-	DataModel         *DataModel
-	KeepAliveTimeout  float32 // Seconds, after which is the connection discarded if no datagram arrived. 0 for no timeout
-	KeepAliveTimer    *time.Timer
+
+	// To check whether the subscription works
+	LastOnUpdateVehiclesDatagram      *UpdateVehiclesDatagram
+	LastOnUpdateNotificationsDatagram *UpdateNotificationsDatagram
+
+	// Received datagrams
+	OnUpdateVehicles      chan UpdateVehiclesDatagram
+	OnUpdateNotifications chan UpdateNotificationsDatagram
+	OnArea                chan AreaDatagram
+
+	// Maps indexes of sent diagrams to channels waiting for their acknowledgement
+	AcknowledgeWaiters map[int]chan bool
+
+	Quit chan bool
 }
 
-func (connection *Connection) WriteDatagram(datagram IDatagram, safe bool) {
+func NewIntegrationModuleConnection(addr *net.UDPAddr) *IntegrationModuleConnection {
+	connection := &IntegrationModuleConnection{
+		ServerAddress:         addr,
+		NextSendIndex:         0,
+		LastReceivedIndex:     -1,
+		AcknowledgeWaiters:    make(map[int]chan bool),
+		OnUpdateVehicles:      make(chan UpdateVehiclesDatagram, 20),      // TODO constant
+		OnUpdateNotifications: make(chan UpdateNotificationsDatagram, 20), // TODO constant
+		OnArea:                make(chan AreaDatagram, 20),                // TODO constant
+		Quit:                  make(chan bool),
+	}
+	var err error
+	connection.UDPConn, err = net.DialUDP("udp", nil, connection.ServerAddress)
+
+	if err != nil {
+		fmt.Printf("Error initializing UDP connection: %v\n", err)
+		return nil
+	}
+
+	return connection
+}
+
+func (connection *IntegrationModuleConnection) Establish() {
+	go func() {
+		readBuffer := make([]byte, 65536)
+
+		for {
+			readBufferLength, err := connection.UDPConn.Read(readBuffer)
+			data := readBuffer[:readBufferLength]
+
+			fmt.Printf("Read a message %s ... \n", data[:min(len(data), 128)])
+			if err != nil {
+				fmt.Printf("Error reading message %v\n", err)
+				continue
+			}
+
+			connection.ProcessDatagram(data, true)
+
+			select {
+			case <-connection.Quit:
+				break
+			default:
+			}
+		}
+	}()
+}
+
+func (connection *IntegrationModuleConnection) WriteDatagram(datagram IDatagram, safe bool) {
 	if safe {
 		connection.Lock()
 		defer connection.Unlock()
@@ -40,65 +92,22 @@ func (connection *Connection) WriteDatagram(datagram IDatagram, safe bool) {
 
 	datagram.SetTimestamp(time.Now().UTC().Format(TimestampFormat))
 	datagram.SetIndex(connection.NextSendIndex)
-	connection.NextSendIndex++
 
 	data, err := json.Marshal(datagram)
 	if err != nil {
-		fmt.Printf("Error marshalling datagram %v with error %v\n", datagram, err)
-		return
+		fmt.Printf("Error writing diagram %v\n", err)
 	}
-
-	_, err = connection.UDPConn.WriteToUDP(data, connection.ClientAddress)
-	if err != nil {
-		fmt.Printf("Error writing datagram with error %v\n", err)
-		return
-	}
-	fmt.Printf("Sending message to %v: %s\n", connection.ClientAddress, data[:min(len(data), 128)])
+	_, _ = connection.UDPConn.Write(data)
+	connection.NextSendIndex++
+	fmt.Printf("Sending message to %v: %s\n", connection.ServerAddress, data[:min(len(data), 128)])
 }
 
-func (connection *Connection) OnDead(safe bool) {
-}
-
-func (connection *Connection) GetKeepAliveTimeout(safe bool) float32 {
+func (connection *IntegrationModuleConnection) ProcessDatagram(data []byte, safe bool) {
 	if safe {
 		connection.Lock()
 		defer connection.Unlock()
 	}
-	return connection.KeepAliveTimeout
-}
 
-func (connection *Connection) GetClientAddress(safe bool) *net.UDPAddr {
-	if safe {
-		connection.Lock()
-		defer connection.Unlock()
-	}
-	return connection.ClientAddress
-}
-
-func (connection *Connection) GetKeepAliveTimer(safe bool) *time.Timer {
-	if safe {
-		connection.Lock()
-		defer connection.Unlock()
-	}
-	return connection.KeepAliveTimer
-}
-
-func (connection *Connection) SetKeepAliveTimer(timer *time.Timer, safe bool) {
-	if safe {
-		connection.Lock()
-		defer connection.Unlock()
-	}
-	connection.KeepAliveTimer = timer
-}
-
-/* Connection from Processor */
-
-type ProcessorConnection struct {
-	Connection
-	Subscriptions map[string]*Subscription // Mapping content to subscription (only one subscription to each type can exist)
-}
-
-func (connection *ProcessorConnection) ProcessDatagram(data []byte, safe bool) {
 	// Parse data to JSON
 	var datagram BaseDatagram
 	err := json.Unmarshal(data, &datagram)
@@ -111,269 +120,94 @@ func (connection *ProcessorConnection) ProcessDatagram(data []byte, safe bool) {
 	//	return
 	//}
 
+	// TODO more cases
 	switch datagram.Type {
-	case "connect":
-		var connectDatagram ConnectDatagram
-		_ = json.Unmarshal(data, &connectDatagram)
-		response := &AcknowledgeDatagram{
-			BaseDatagram:       BaseDatagram{Type: "acknowledge"},
-			AcknowledgingIndex: connectDatagram.Index,
-		}
-		connection.WriteDatagram(response, safe)
 
-	case "subscribe":
-		var subscribeDatagram SubscribeDatagram
-		_ = json.Unmarshal(data, &subscribeDatagram)
+	case "acknowledge":
+		var acknowledgeDatagram AcknowledgeDatagram
+		_ = json.Unmarshal(data, &acknowledgeDatagram)
 
-		// Create subscription
-		connection.Subscribe(&subscribeDatagram, safe)
-
-		// Send acknowledgement
-		response := &AcknowledgeDatagram{
-			BaseDatagram:       BaseDatagram{Type: "acknowledge"},
-			AcknowledgingIndex: subscribeDatagram.Index,
-		}
-		connection.WriteDatagram(response, safe)
-
-	case "unsubscribe":
-		var unsubscribeDatagram UnsubscribeDatagram
-		_ = json.Unmarshal(data, &unsubscribeDatagram)
-
-		// Delete subscription
-		connection.Unsubscribe(unsubscribeDatagram.Content, safe)
-
-		// Send acknowledgement
-		response := &AcknowledgeDatagram{
-			BaseDatagram:       BaseDatagram{Type: "acknowledge"},
-			AcknowledgingIndex: unsubscribeDatagram.Index,
-		}
-		connection.WriteDatagram(response, safe)
-
-	case "keepalive":
-		var keepAliveDatagram KeepAliveDatagram
-		_ = json.Unmarshal(data, &keepAliveDatagram)
-		response := &AcknowledgeDatagram{
-			BaseDatagram:       BaseDatagram{Type: "acknowledge"},
-			AcknowledgingIndex: keepAliveDatagram.Index,
-		}
-		connection.WriteDatagram(response, safe)
-
-	case "ping":
-		var pingDatagram KeepAliveDatagram
-		_ = json.Unmarshal(data, &pingDatagram)
-		response := &AcknowledgeDatagram{
-			BaseDatagram:       BaseDatagram{Type: "acknowledge"},
-			AcknowledgingIndex: pingDatagram.Index,
-		}
-		connection.WriteDatagram(response, safe)
-
-	case "request_area":
-		var requestAreaDatagram RequestAreaDatagram
-		_ = json.Unmarshal(data, &requestAreaDatagram)
-
-		response := &AreaDatagram{
-			BaseDatagram: BaseDatagram{Type: "area"},
-			TopLeft:      connection.DataModel.Area.TopLeft,
-			BottomRight:  connection.DataModel.Area.BottomRight,
-		}
-		connection.WriteDatagram(response, safe)
-
-	case "notify":
-		var notifyDatagram NotifyDatagram
-		_ = json.Unmarshal(data, &notifyDatagram)
-		response := &AcknowledgeDatagram{
-			BaseDatagram:       BaseDatagram{Type: "acknowledge"},
-			AcknowledgingIndex: notifyDatagram.Index,
-		}
-		connection.WriteDatagram(response, safe)
-
-		var specificNotifyDatagram INotifyDatagram
-
-		switch notifyDatagram.ContentType {
-		case "generic":
-			var genericDatagram GenericNotifyDatagram
-			_ = json.Unmarshal(data, &genericDatagram)
-			specificNotifyDatagram = &genericDatagram
-		case "head_collision":
-			var headCollisionDatagram HeadCollisionNotifyDatagram
-			_ = json.Unmarshal(data, &headCollisionDatagram)
-			specificNotifyDatagram = &headCollisionDatagram
-		case "chain_collision":
-			var chainCollisionDatagram ChainCollisionNotifyDatagram
-			_ = json.Unmarshal(data, &chainCollisionDatagram)
-			specificNotifyDatagram = &chainCollisionDatagram
-		case "crossroad":
-			var crossroadDatagram CrossroadNotifyDatagram
-			_ = json.Unmarshal(data, &crossroadDatagram)
-			specificNotifyDatagram = &crossroadDatagram
-		}
-
-		// Save notification
-		connection.DataModel.AddNotification(specificNotifyDatagram, true)
-
-		// Send notification to target vehicle
-		vehicleConnection := connection.DataModel.GetVehicleConnection(notifyDatagram.VehicleId, true)
-		if vehicleConnection != nil {
-			var specificNotifyVehicleDatagram IDatagram
-			notifyVehicleDatagram := &NotifyVehicleDatagram{
-				BaseDatagram: BaseDatagram{Type: "notify_vehicle"},
-				Level:        notifyDatagram.Level,
-				ContentType:  notifyDatagram.ContentType,
+		// Check if anyone is waiting for this
+		channel, ok := connection.AcknowledgeWaiters[acknowledgeDatagram.AcknowledgingIndex]
+		if ok {
+			select {
+			case channel <- true:
+			default:
 			}
-			switch notifyDatagram.ContentType {
-			case "generic":
-				specificNotifyVehicleDatagram = &GenericNotifyVehicleDatagram{
-					NotifyVehicleDatagram: *notifyVehicleDatagram,
-					Content:               specificNotifyDatagram.GetContent().(GenericNotificationContent),
-				}
-			case "head_collision":
-				specificNotifyVehicleDatagram = &HeadCollisionNotifyVehicleDatagram{
-					NotifyVehicleDatagram: *notifyVehicleDatagram,
-					Content:               specificNotifyDatagram.GetContent().(HeadCollisionNotificationContent),
-				}
-			case "chain_collision":
-				specificNotifyVehicleDatagram = &ChainCollisionNotifyVehicleDatagram{
-					NotifyVehicleDatagram: *notifyVehicleDatagram,
-					Content:               specificNotifyDatagram.GetContent().(ChainCollisionNotificationContent),
-				}
-			case "crossroad":
-				specificNotifyVehicleDatagram = &CrossroadNotifyVehicleDatagram{
-					NotifyVehicleDatagram: *notifyVehicleDatagram,
-					Content:               specificNotifyDatagram.GetContent().(CrossroadNotificationContent),
-				}
-			}
+		}
 
-			vehicleConnection.WriteDatagram(specificNotifyVehicleDatagram, true)
+	case "update_vehicles":
+		var updateVehiclesDatagram UpdateVehiclesDatagram
+		_ = json.Unmarshal(data, &updateVehiclesDatagram)
+		connection.LastOnUpdateVehiclesDatagram = &updateVehiclesDatagram
+		select {
+		case connection.OnUpdateVehicles <- updateVehiclesDatagram:
+		default:
+			<-connection.OnUpdateVehicles // Discard oldest
+			connection.OnUpdateVehicles <- updateVehiclesDatagram
+		}
+
+	case "update_notifications":
+		var updateNotificationsDatagram UpdateNotificationsDatagram
+		_ = json.Unmarshal(data, &updateNotificationsDatagram)
+		connection.LastOnUpdateNotificationsDatagram = &updateNotificationsDatagram
+		select {
+		case connection.OnUpdateNotifications <- updateNotificationsDatagram:
+		default:
+			<-connection.OnUpdateNotifications // Discard oldest
+			connection.OnUpdateNotifications <- updateNotificationsDatagram
+		}
+
+	case "area":
+		var areaDatagram AreaDatagram
+		_ = json.Unmarshal(data, &areaDatagram)
+		select {
+		case connection.OnArea <- areaDatagram:
+		default:
+			<-connection.OnArea // Discard oldest
+			connection.OnArea <- areaDatagram
 		}
 	}
 
-	if safe {
-		connection.Lock()
-	}
 	connection.LastReceivedIndex = datagram.Index
-	if safe {
-		connection.Unlock()
-	}
 }
 
-func (connection *ProcessorConnection) Subscribe(datagram *SubscribeDatagram, safe bool) {
-	if safe {
-		connection.Lock()
-		defer connection.Unlock()
-	}
-	connection.Unsubscribe(datagram.Content, false) // Delete existing subscription if any
-	subscription := &Subscription{
-		connection,
-		datagram.Content,
-		datagram.Interval,
-		make(chan bool),
-	}
-	connection.Subscriptions[datagram.Content] = subscription
-	go func() {
-		err := subscription.Start()
-		if err != nil {
-			fmt.Printf("Subscription ended due to an error: %v\n", err)
-		}
-	}()
-}
+func (connection *IntegrationModuleConnection) WriteAcknowledgedDatagram(datagram IDatagram, retries int, safe bool) bool {
+	remainingTries := retries
+	for remainingTries > 0 {
+		remainingTries--
 
-func (connection *ProcessorConnection) Unsubscribe(content string, safe bool) {
-	if safe {
-		connection.Lock()
-		defer connection.Unlock()
-	}
-	subscription, ok := connection.Subscriptions[content]
-	if ok {
-		go func() { subscription.Stop() }() // We have to call this in own coroutine because it may block, and would hold the connection lock
-		delete(connection.Subscriptions, content)
-	}
-}
+		// Send datagram
+		connection.WriteDatagram(datagram, safe)
 
-func (connection *ProcessorConnection) UnsubscribeAll(safe bool) {
-	if safe {
-		connection.Lock()
-		defer connection.Unlock()
-	}
-	for content := range connection.Subscriptions {
-		connection.Unsubscribe(content, false)
-	}
-}
+		acknowledgeWaiterChannel := make(chan bool)
 
-func (connection *ProcessorConnection) OnDead(safe bool) {
-	connection.UnsubscribeAll(safe)
-}
-
-/* Connection from Vehicle */
-
-type VehicleConnection struct {
-	Connection
-	VinNumber string
-}
-
-func (connection *VehicleConnection) ProcessDatagram(data []byte, safe bool) {
-
-	// Parse data to JSON
-	var datagram BaseDatagram
-	err := json.Unmarshal(data, &datagram)
-	if err != nil {
-		fmt.Print("Parsing JSON failed: ", err)
-		return
-	}
-	// TODO uncomment this
-	//if datagram.Index <= connection.LastReceivedIndex {
-	//	return
-	//}
-
-	switch datagram.Type {
-	case "ping":
-		var pingDatagram KeepAliveDatagram
-		_ = json.Unmarshal(data, &pingDatagram)
-		response := &AcknowledgeDatagram{
-			BaseDatagram:       BaseDatagram{Type: "acknowledge"},
-			AcknowledgingIndex: pingDatagram.Index,
-		}
-		connection.WriteDatagram(response, safe)
-
-	case "update_vehicle":
-		var updateVehicleDatagram UpdateVehicleDatagram
-		_ = json.Unmarshal(data, &updateVehicleDatagram)
-
-		// Update vehicle data in connection
 		if safe {
 			connection.Lock()
 		}
-		connection.VinNumber = updateVehicleDatagram.Vehicle.Vin
+		connection.AcknowledgeWaiters[datagram.GetIndex()] = acknowledgeWaiterChannel
 		if safe {
 			connection.Unlock()
 		}
 
-		connection.DataModel.Lock()
-		insideArea := connection.DataModel.Area.Contains(&updateVehicleDatagram.Vehicle.Position)
-		connection.DataModel.Unlock()
+		acknowledged := false
 
-		if insideArea {
-			connection.DataModel.UpdateVehicle(connection, &updateVehicleDatagram, true)
-		} else {
-			// Disconnect vehicle which is outside the managed area
-			connection.DataModel.DeleteVehicle(updateVehicleDatagram.Vehicle.Vin, true)
-			response := &DisconnectVehicleDatagram{
-				BaseDatagram: BaseDatagram{Type: "disconnect_vehicle"},
-				ConnectTo:    "NOT IMPLEMENTED", // Should contain connection string to the following Integration Module, out of scope for now
-
-			}
-			connection.WriteDatagram(response, safe)
+		select {
+		case acknowledged = <-acknowledgeWaiterChannel:
+		case <-time.After(2 * time.Second): // TODO constant
 		}
+
+		// Cleanup waiter channel
+		if safe {
+			connection.Lock()
+		}
+		delete(connection.AcknowledgeWaiters, datagram.GetIndex())
+		if safe {
+			connection.Unlock()
+		}
+
+		return acknowledged
 	}
 
-	if safe {
-		connection.Lock()
-	}
-	connection.LastReceivedIndex = datagram.Index
-	if safe {
-		connection.Unlock()
-	}
-}
-
-func (connection *VehicleConnection) OnDead(safe bool) {
-	connection.DataModel.DeleteVehicle(connection.VinNumber, true)
+	return false
 }

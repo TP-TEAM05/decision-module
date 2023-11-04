@@ -2,154 +2,301 @@ package main
 
 import (
 	"fmt"
-	"net"
-	"os"
-	"sync"
+	_ "net/http/pprof"
 	"time"
 
-	"github.com/rs/zerolog"
+	"github.com/jftuga/geodist"
+	_ "github.com/joho/godotenv/autoload"
 )
 
-type ConnectionsManager struct {
-	sync.Mutex
-	Connections      map[string]IConnection
-	DataModel        *DataModel
-	ConnectionType   string
-	KeepAliveTimeout float32
-	Logger           *zerolog.Logger
-}
-
-// NewConnectionsManager creates Connection Manager, connectionType can be "processor" or "vehicle"
-// You can log the incoming messages by providing filepath via inputLogFilepath, leave nil to disable logging
-func NewConnectionsManager(dataModel *DataModel, connectionType string, keepAliveTimeout float32, inputLogFilepath *string) *ConnectionsManager {
-	var logger *zerolog.Logger
-	if inputLogFilepath != nil {
-		file, err := os.OpenFile(*inputLogFilepath, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0664)
-		if err != nil {
-			panic(err)
-		}
-		loggerInstance := zerolog.New(file).With().Timestamp().Logger()
-		logger = &loggerInstance
-	}
-
-	return &ConnectionsManager{
-		Connections:      make(map[string]IConnection),
-		DataModel:        dataModel,
-		ConnectionType:   connectionType,
-		KeepAliveTimeout: keepAliveTimeout,
-		Logger:           logger,
-	}
-}
-
-func (manager *ConnectionsManager) StartListening(port int, safe bool) {
-	readBuffer := make([]byte, 65536)
-	serverAddress := net.UDPAddr{Port: port, IP: net.ParseIP("0.0.0.0")}
-	conn, err := net.ListenUDP("udp", &serverAddress)
-
-	if err != nil {
-		fmt.Printf("Error initializing UDP server: %v\n", err)
-		return
-	}
-
-	fmt.Printf("Server listening on port %v...\n", port)
-
-	// Datagram reading loop
+// Keeps the connection with Integration module alive and ensures there is a connection
+func sendKeepAlives(connection *IntegrationModuleConnection, interval float32) {
 	for {
-		readBufferLength, clientAddress, err := conn.ReadFromUDP(readBuffer)
+		var datagram IDatagram
 
-		if safe {
-			manager.Lock()
-		}
-		connectionType := manager.ConnectionType
-		if safe {
-			manager.Unlock()
+		// Connect
+		datagram = &ConnectDatagram{
+			BaseDatagram: BaseDatagram{Type: "connect"},
 		}
 
-		fmt.Printf("%s Server %v: Read a message from %v %s \n", connectionType, port, clientAddress, readBuffer[:min(readBufferLength, 64)])
-		manager.LogInput(string(readBuffer[:readBufferLength]), clientAddress, port, connectionType)
-
-		if err != nil {
-			fmt.Printf("Error reading message  %v\n", err)
+		acknowledged := connection.WriteAcknowledgedDatagram(datagram, 3, true)
+		if !acknowledged {
+			fmt.Printf("Could not connect to %v\n", connection.ServerAddress)
 			continue
 		}
 
-		data := readBuffer[:readBufferLength]
-		var connection = manager.GetOrCreateConnection(conn, clientAddress, safe)
-
-		// Keep Alive check
-		timeout := connection.GetKeepAliveTimeout(true)
-		if timeout > 0 {
-			timer := connection.GetKeepAliveTimer(true)
-			if timer != nil {
-				timer.Stop()
+		// Start sending keep-alives
+		for range time.Tick(time.Second * time.Duration(interval)) {
+			// Keep Alive
+			datagram = &KeepAliveDatagram{
+				BaseDatagram: BaseDatagram{Type: "keepalive"},
 			}
-			connection.SetKeepAliveTimer(time.AfterFunc(time.Duration(timeout*float32(time.Second)), func() {
-				fmt.Printf("KeepAlive timed out - discarding connection from %v\n", clientAddress)
-				manager.DeleteConnection(connection, true)
-			}), true)
+
+			acknowledged = connection.WriteAcknowledgedDatagram(datagram, 3, true)
+			if !acknowledged {
+				fmt.Printf("Could not send keep-alive to %v\n", connection.ServerAddress)
+				break
+			}
+		}
+	}
+}
+
+// Subscribes to the Integration Module and checks that it is live, subscriptionContent can be "vehicles" or "notifications"
+func maintainSubscription(connection *IntegrationModuleConnection, subscriptionContent string, subscriptionInterval float32, checkInterval float32) {
+	if connection == nil {
+		panic("Connection cannot be nil")
+	}
+
+	var datagram IDatagram
+
+	datagram = &SubscribeDatagram{
+		BaseDatagram: BaseDatagram{
+			Type: "subscribe",
+		},
+		Content:  subscriptionContent,
+		Interval: subscriptionInterval,
+	}
+
+	for {
+		// Subscribe
+		acknowledged := connection.WriteAcknowledgedDatagram(datagram, 3, true)
+		if !acknowledged {
+			fmt.Printf("Could not subscribe to %v\n", connection.ServerAddress)
 		}
 
-		connection.ProcessDatagram(data, true)
-	}
-}
+		// Time to get first updates
+		time.Sleep(time.Second * time.Duration(subscriptionInterval*2))
 
-func (manager *ConnectionsManager) GetOrCreateConnection(conn *net.UDPConn, addr *net.UDPAddr, safe bool) IConnection {
-	if safe {
-		manager.Lock()
-		defer manager.Unlock()
-	}
+		// Check subscription is active
+		for range time.Tick(time.Second * time.Duration(checkInterval)) {
 
-	var addrString = addr.String()
-	connection, ok := manager.Connections[addrString]
-	if !ok {
-		switch manager.ConnectionType {
-		case "processor":
-			connection = &ProcessorConnection{
-				Connection: Connection{
-					UDPConn:           conn,
-					ClientAddress:     addr,
-					NextSendIndex:     1,
-					LastReceivedIndex: -1,
-					DataModel:         manager.DataModel,
-					KeepAliveTimeout:  manager.KeepAliveTimeout,
-				},
-				Subscriptions: make(map[string]*Subscription),
+			var lastDatagram IDatagram
+			switch subscriptionContent {
+			case "vehicles":
+				if connection.LastOnUpdateVehiclesDatagram != nil {
+					lastDatagram = connection.LastOnUpdateVehiclesDatagram
+				}
+			case "notifications":
+				if connection.LastOnUpdateNotificationsDatagram != nil {
+					lastDatagram = connection.LastOnUpdateNotificationsDatagram
+				}
 			}
-		case "vehicle":
-			connection = &VehicleConnection{
-				Connection: Connection{
-					UDPConn:           conn,
-					ClientAddress:     addr,
-					NextSendIndex:     1,
-					LastReceivedIndex: -1,
-					DataModel:         manager.DataModel,
-					KeepAliveTimeout:  manager.KeepAliveTimeout,
-				},
+
+			if lastDatagram == nil {
+				break
 			}
-		default:
-			return nil
+
+			lastUpdateTime, err := time.Parse(TimestampFormat, lastDatagram.GetTimestamp())
+			if err != nil {
+				break
+			}
+			secondsSinceLastUpdate := float32(time.Now().Sub(lastUpdateTime).Seconds())
+			if secondsSinceLastUpdate > subscriptionInterval*1.1 {
+				break
+			}
 		}
-		manager.Connections[addrString] = connection
 	}
-	return connection
 }
 
-func (manager *ConnectionsManager) DeleteConnection(connection IConnection, safe bool) {
-	if safe {
-		manager.Lock()
-		defer manager.Unlock()
-	}
-	connection.OnDead(true)
-	delete(manager.Connections, connection.GetClientAddress(true).String())
-}
+// notificationsType can be "head_collision" or "chain_collision" or "crossroad"
+func simulateNotifications(connection *IntegrationModuleConnection, notificationsType string) {
+	for {
+		vehiclesDatagram := <-connection.OnUpdateVehicles
+		vehicles := vehiclesDatagram.Vehicles
+		for i := 0; i < len(vehicles)-1; i++ {
+			for j := i + 1; j < len(vehicles); j++ {
+				vehicleA := vehicles[i]
+				vehicleB := vehicles[j]
 
-func (manager *ConnectionsManager) LogInput(message string, clientAddress *net.UDPAddr, port int, connectionType string) {
-	if manager.Logger != nil {
-		manager.Logger.Info().
-			Int("receivingPort", port).
-			Str("connectionType", connectionType).
-			IPAddr("sourceIP", clientAddress.IP).
-			Int("sourcePort", clientAddress.Port).
-			Msg(message)
+				_, km := geodist.HaversineDistance(
+					geodist.Coord{Lat: float64(vehicleA.Position.Lat), Lon: float64(vehicleA.Position.Lon)},
+					geodist.Coord{Lat: float64(vehicleB.Position.Lat), Lon: float64(vehicleB.Position.Lon)})
+
+				metersDistance := km * 1000.0
+
+				const SafeDistance = 100
+
+				if notificationsType == "head_collision" {
+					if metersDistance < SafeDistance {
+
+						level := "info"
+						if metersDistance < SafeDistance/2.0 {
+							level = "warning"
+						}
+						if metersDistance < SafeDistance/4.0 {
+							level = "danger"
+						}
+
+						datagram := &HeadCollisionNotifyDatagram{
+							NotifyDatagram: NotifyDatagram{
+								BaseDatagram: BaseDatagram{
+									Type: "notify",
+								},
+								VehicleId:   vehicleA.Id,
+								Level:       level,
+								ContentType: "head_collision",
+							},
+							Content: HeadCollisionNotificationContent{
+								TargetVehicleId:      vehicleB.Id,
+								TimeToCollision:      float32(metersDistance / 100.0),
+								MaxSpeedExceededBy:   10,
+								BreakingDistanceDiff: float32(metersDistance),
+							},
+						}
+						connection.WriteAcknowledgedDatagram(datagram, 2, true)
+
+						datagram = &HeadCollisionNotifyDatagram{
+							NotifyDatagram: NotifyDatagram{
+								BaseDatagram: BaseDatagram{
+									Type: "notify",
+								},
+								VehicleId:   vehicleB.Id,
+								Level:       level,
+								ContentType: "head_collision",
+							},
+							Content: HeadCollisionNotificationContent{
+								TargetVehicleId:      vehicleA.Id,
+								TimeToCollision:      float32(metersDistance / 100.0),
+								MaxSpeedExceededBy:   10,
+								BreakingDistanceDiff: float32(metersDistance),
+							},
+						}
+						connection.WriteAcknowledgedDatagram(datagram, 2, true)
+					}
+
+				} else if notificationsType == "chain_collision" {
+					if metersDistance < SafeDistance {
+
+						level := "info"
+						if metersDistance < SafeDistance/2.0 {
+							level = "warning"
+						}
+						if metersDistance < SafeDistance/4.0 {
+							level = "danger"
+						}
+
+						datagram := &ChainCollisionNotifyDatagram{
+							NotifyDatagram: NotifyDatagram{
+								BaseDatagram: BaseDatagram{
+									Type: "notify",
+								},
+								VehicleId:   vehicleA.Id,
+								Level:       level,
+								ContentType: "chain_collision",
+							},
+							Content: ChainCollisionNotificationContent{
+								TargetVehicleId:     vehicleB.Id,
+								CurrentDistance:     float32(metersDistance),
+								RecommendedDistance: SafeDistance,
+							},
+						}
+						connection.WriteAcknowledgedDatagram(datagram, 2, true)
+
+						datagram = &ChainCollisionNotifyDatagram{
+							NotifyDatagram: NotifyDatagram{
+								BaseDatagram: BaseDatagram{
+									Type: "notify",
+								},
+								VehicleId:   vehicleB.Id,
+								Level:       level,
+								ContentType: "chain_collision",
+							},
+							Content: ChainCollisionNotificationContent{
+								TargetVehicleId:     vehicleA.Id,
+								CurrentDistance:     float32(metersDistance),
+								RecommendedDistance: SafeDistance,
+							},
+						}
+						connection.WriteAcknowledgedDatagram(datagram, 2, true)
+					}
+				} else if notificationsType == "crossroad" {
+					if metersDistance < SafeDistance {
+
+						level := "info"
+						if metersDistance < SafeDistance/2.0 {
+							level = "warning"
+						}
+						if metersDistance < SafeDistance/4.0 {
+							level = "danger"
+						}
+
+						datagram := &CrossroadNotifyDatagram{
+							NotifyDatagram: NotifyDatagram{
+								BaseDatagram: BaseDatagram{
+									Type: "notify",
+								},
+								VehicleId:   vehicleA.Id,
+								Level:       level,
+								ContentType: "crossroad",
+							},
+							Content: CrossroadNotificationContent{
+								Text:       "Pojdeš prvý.",
+								Order:      1,
+								RightOfWay: true,
+							},
+						}
+						connection.WriteAcknowledgedDatagram(datagram, 2, true)
+
+						datagram = &CrossroadNotifyDatagram{
+							NotifyDatagram: NotifyDatagram{
+								BaseDatagram: BaseDatagram{
+									Type: "notify",
+								},
+								VehicleId:   vehicleB.Id,
+								Level:       level,
+								ContentType: "crossroad",
+							},
+							Content: CrossroadNotificationContent{
+								Text:       "Pojdeš druhý.",
+								Order:      2,
+								RightOfWay: false,
+							},
+						}
+						connection.WriteAcknowledgedDatagram(datagram, 2, true)
+					}
+				} else if notificationsType == "generic" {
+					if metersDistance < SafeDistance {
+
+						level := "info"
+						if metersDistance < SafeDistance/2.0 {
+							level = "warning"
+						}
+						if metersDistance < SafeDistance/4.0 {
+							level = "danger"
+						}
+
+						datagram := &GenericNotifyDatagram{
+							NotifyDatagram: NotifyDatagram{
+								BaseDatagram: BaseDatagram{
+									Type: "notify",
+								},
+								VehicleId:   vehicleA.Id,
+								Level:       level,
+								ContentType: "generic",
+							},
+							Content: GenericNotificationContent{
+								Text: "Prajeme príjemnú jazdu.",
+							},
+						}
+						connection.WriteAcknowledgedDatagram(datagram, 2, true)
+
+						datagram = &GenericNotifyDatagram{
+							NotifyDatagram: NotifyDatagram{
+								BaseDatagram: BaseDatagram{
+									Type: "notify",
+								},
+								VehicleId:   vehicleB.Id,
+								Level:       level,
+								ContentType: "generic",
+							},
+							Content: GenericNotificationContent{
+								Text: "Prajeme príjemnú jazdu.",
+							},
+						}
+						connection.WriteAcknowledgedDatagram(datagram, 2, true)
+					}
+				}
+			}
+		}
 	}
 }

@@ -1,34 +1,36 @@
 package main
 
 import (
+	"fmt"
 	"log"
+	"net"
 	"net/http"
-
-	"github.com/rs/zerolog"
+	"os"
 )
 
 func main() {
-	zerolog.TimeFieldFormat = TimestampFormat
 
-	area := Area{
-		TopLeft: PositionJSON{
-			Lat: 0,
-			Lon: 0,
-		},
-		BottomRight: PositionJSON{
-			Lat: 0,
-			Lon: 0,
-		},
+	// --------- Subscribe to Integration Module ---------------
+	ips, err := net.LookupIP("car-integration")
+	if err != nil || len(ips) == 0 {
+		fmt.Printf("Could not resolve or find hostname %v\n", err)
+		os.Exit(1)
 	}
 
-	var dataModel = NewDataModel(&area, 0)
+	port := 8080
+	serverAddress := net.UDPAddr{Port: port, IP: ips[0]}
 
-	go NewConnectionsManager(dataModel, "processor", 0, nil).
-		StartListening(8080, true)
+	connection := NewIntegrationModuleConnection(&serverAddress)
+	connection.Establish()
 
-	// We don't want the main() to exit
-	go NewConnectionsManager(dataModel, "vehicle", 0, nil).
-		StartListening(80, true)
+	// Send keep-alives and check whether subscription is active periodically
+	go sendKeepAlives(connection, 10)
+
+	// Handle vehicle subscriptions
+	go maintainSubscription(connection, "vehicles", 10, 10)
+
+	// Simulate notifications
+	go simulateNotifications(connection, "chain_collision")
 
 	// Debug for pprof
 	log.Println(http.ListenAndServe("localhost:6060", nil))
