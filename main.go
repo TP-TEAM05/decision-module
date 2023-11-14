@@ -1,6 +1,7 @@
 package main
 
 import (
+	database "decision-module/services"
 	"fmt"
 	"log"
 	"net"
@@ -17,11 +18,13 @@ func main() {
 		os.Exit(1)
 	}
 
-	port := 8080
+	port := 6060
 	serverAddress := net.UDPAddr{Port: port, IP: ips[0]}
 
 	connection := NewIntegrationModuleConnection(&serverAddress)
 	connection.Establish()
+
+	database.Init()
 
 	// Send keep-alives and check whether subscription is active periodically
 	go sendKeepAlives(connection, 10)
@@ -33,5 +36,5 @@ func main() {
 	go simulateNotifications(connection, "chain_collision")
 
 	// Debug for pprof
-	log.Println(http.ListenAndServe("localhost:6060", nil))
+	log.Println(http.ListenAndServe("localhost:5050", nil))
 }
