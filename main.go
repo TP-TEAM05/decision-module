@@ -24,16 +24,13 @@ func main() {
 	connection := NewIntegrationModuleConnection(&serverAddress)
 	connection.Establish()
 
+	// Handle vehicle subscriptions
+	go maintainSubscription(connection, "live-updates", 5, 10)
+
 	database.Init()
 
 	// Send keep-alives and check whether subscription is active periodically
 	go sendKeepAlives(connection, 10)
-
-	// Handle vehicle subscriptions
-	go maintainSubscription(connection, "vehicles", 10, 10)
-
-	// Simulate notifications
-	go simulateNotifications(connection, "chain_collision")
 
 	// Debug for pprof
 	log.Println(http.ListenAndServe("localhost:5050", nil))
