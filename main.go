@@ -25,7 +25,7 @@ func main() {
 	connection.Establish()
 
 	// Handle vehicle subscriptions
-	go maintainSubscription(connection, "live-updates", 0.5, 2)
+	go maintainSubscription(connection, "live-updates", 5, 10)
 
 	database.Init()
 
