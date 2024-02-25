@@ -1,7 +1,7 @@
 package main
 
 import (
-	database "decision-module/services"
+	"decision-module/services"
 	"fmt"
 	"log"
 	"net"
@@ -27,7 +27,7 @@ func main() {
 	// Handle vehicle subscriptions
 	go maintainSubscription(connection, "live-updates", 5, 10)
 
-	database.Init()
+	services.Register()
 
 	// Send keep-alives and check whether subscription is active periodically
 	go sendKeepAlives(connection, 10)
