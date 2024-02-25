@@ -21,15 +21,6 @@ func GetDB() *r.Client {
 	return DB
 }
 
-func StoreCarData(vin string, carData string) {
-	ctx := context.Background()
-	var err = DB.LPush(ctx, vin, carData).Err()
-	if err != nil {
-		fmt.Println("Error adding car data to Redis:", err)
-		return
-	}
-}
-
 func HealthCheck() bool {
 	ctx := context.Background()
 	pong, err := DB.Ping(ctx).Result()
