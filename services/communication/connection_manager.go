@@ -1,4 +1,4 @@
-package main
+package communication
 
 import (
 	"fmt"
@@ -12,7 +12,7 @@ import (
 )
 
 // Keeps the connection with Integration module alive and ensures there is a connection
-func sendKeepAlives(connection *IntegrationModuleConnection, interval float32) {
+func SendKeepAlives(connection *IntegrationModuleConnection, interval float32) {
 	for {
 		var datagram models.IDatagram
 
@@ -44,7 +44,7 @@ func sendKeepAlives(connection *IntegrationModuleConnection, interval float32) {
 }
 
 // Subscribes to the Integration Module and checks that it is live, subscriptionContent can be "vehicles" or "notifications"
-func maintainSubscription(connection *IntegrationModuleConnection, subscriptionContent string, subscriptionInterval float32, checkInterval float32) {
+func MaintainSubscription(connection *IntegrationModuleConnection, subscriptionContent string, subscriptionInterval float32, checkInterval float32) {
 	if connection == nil {
 		panic("Connection cannot be nil")
 	}

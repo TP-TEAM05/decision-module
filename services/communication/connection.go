@@ -1,8 +1,7 @@
-package main
+package communication
 
 import (
 	"decision-module/models"
-	"decision-module/services/redis"
 	"encoding/json"
 	"fmt"
 	"net"
@@ -35,6 +34,8 @@ type IntegrationModuleConnection struct {
 	OnUpdateNotifications chan models.UpdateNotificationsDatagram
 	OnArea                chan models.AreaDatagram
 
+	condVar *sync.Cond
+
 	// Maps indexes of sent diagrams to channels waiting for their acknowledgement
 	AcknowledgeWaiters map[int]chan bool
 
@@ -47,7 +48,8 @@ func NewIntegrationModuleConnection(addr *net.UDPAddr) *IntegrationModuleConnect
 		NextSendIndex:         0,
 		LastReceivedIndex:     -1,
 		AcknowledgeWaiters:    make(map[int]chan bool),
-		OnUpdateVehicles:      make(chan models.UpdateVehiclesDatagram, 20),      // TODO constant
+		OnUpdateVehicles:      make(chan models.UpdateVehiclesDatagram, 20), // TODO constant
+		OnUpdateVehicle:       make(chan models.UpdateVehicleDatagram, 20),
 		OnUpdateNotifications: make(chan models.UpdateNotificationsDatagram, 20), // TODO constant
 		OnArea:                make(chan models.AreaDatagram, 20),                // TODO constant
 		Quit:                  make(chan bool),
@@ -151,17 +153,16 @@ func (connection *IntegrationModuleConnection) ProcessDatagram(data []byte, safe
 			connection.OnUpdateVehicles <- updateVehiclesDatagram
 		}
 
-	case "update_vehicles_position":
+	case "update_vehicle_position":
 		var updateVehicleDatagram models.UpdateVehicleDatagram
 		_ = json.Unmarshal(data, &updateVehicleDatagram)
 		connection.LastOnUpdateVehicleDatagram = &updateVehicleDatagram
 
-		redis.StoreCarData(updateVehicleDatagram.Vehicle.Vin, redis.JsonFromCar(updateVehicleDatagram.Vehicle))
-
+		//redis.StoreCarData(updateVehicleDatagram.Vehicle.Vin, redis.JsonFromCar(updateVehicleDatagram.Vehicle))
 		select {
 		case connection.OnUpdateVehicle <- updateVehicleDatagram:
 		default:
-			<-connection.OnUpdateVehicles // Discard oldest
+			<-connection.OnUpdateVehicle // Discard oldest
 			connection.OnUpdateVehicle <- updateVehicleDatagram
 		}
 

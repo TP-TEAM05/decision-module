@@ -188,7 +188,9 @@ type UpdateVehiclesVehicle struct {
 	Id                 int     `json:"id"`
 	Longitude          float32 `json:"Longitude"`
 	Latitude           float32 `json:"Latitude"`
+	CarDirection       float32 `json:"CarDirection"`
 	DistanceUltrasonic float32 `json:"DistanceUltrasonic"`
+	RearUltrasonic     float32 `json:"RearUltrasonic"`
 	DistanceLidar      float32 `json:"DistanceLidar"`
 	SpeedFrontLeft     float32 `json:"SpeedFrontLeft"`
 	SpeedFrontRight    float32 `json:"SpeedFrontRight"`
@@ -200,12 +202,24 @@ type UpdateVehicleVehicle struct {
 	Vin                string  `json:"vin"`
 	Longitude          float32 `json:"Longitude"`
 	Latitude           float32 `json:"Latitude"`
+	CarDirection       float32 `json:"CarDirection"`
 	DistanceUltrasonic float32 `json:"DistanceUltrasonic"`
+	RearUltrasonic     float32 `json:"RearUltrasonic"`
 	DistanceLidar      float32 `json:"DistanceLidar"`
 	SpeedFrontLeft     float32 `json:"SpeedFrontLeft"`
 	SpeedFrontRight    float32 `json:"SpeedFrontRight"`
 	SpeedRearLeft      float32 `json:"SpeedRearLeft"`
 	SpeedRearRight     float32 `json:"SpeedRearRight"`
+}
+
+type UpdateVehicleDecision struct {
+	Timestamp string `json:"timestamp"`
+	Vin       string `json:"vin"`
+}
+
+type UpdateVehicleDecisionDatagram struct {
+	BaseDatagram
+	VehicleDecision UpdateVehicleDecision `json:"updateVehicleDecision"`
 }
 
 type UpdateNotificationsDatagram struct {
