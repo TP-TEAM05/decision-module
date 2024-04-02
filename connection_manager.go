@@ -5,6 +5,7 @@ import (
 	_ "net/http/pprof"
 	"time"
 
+	api "github.com/ReCoFIIT/integration-api"
 	"github.com/jftuga/geodist"
 	_ "github.com/joho/godotenv/autoload"
 )
@@ -12,11 +13,11 @@ import (
 // Keeps the connection with Integration module alive and ensures there is a connection
 func sendKeepAlives(connection *IntegrationModuleConnection, interval float32) {
 	for {
-		var datagram IDatagram
+		var datagram api.IDatagram
 
 		// Connect
-		datagram = &ConnectDatagram{
-			BaseDatagram: BaseDatagram{Type: "connect"},
+		datagram = &api.ConnectDatagram{
+			BaseDatagram: api.BaseDatagram{Type: "connect"},
 		}
 
 		acknowledged := connection.WriteAcknowledgedDatagram(datagram, 3, true)
@@ -28,8 +29,8 @@ func sendKeepAlives(connection *IntegrationModuleConnection, interval float32) {
 		// Start sending keep-alives
 		for range time.Tick(time.Second * time.Duration(interval)) {
 			// Keep Alive
-			datagram = &KeepAliveDatagram{
-				BaseDatagram: BaseDatagram{Type: "keepalive"},
+			datagram = &api.KeepAliveDatagram{
+				BaseDatagram: api.BaseDatagram{Type: "keepalive"},
 			}
 
 			acknowledged = connection.WriteAcknowledgedDatagram(datagram, 3, true)
@@ -47,10 +48,10 @@ func maintainSubscription(connection *IntegrationModuleConnection, subscriptionC
 		panic("Connection cannot be nil")
 	}
 
-	var datagram IDatagram
+	var datagram api.IDatagram
 
-	datagram = &SubscribeDatagram{
-		BaseDatagram: BaseDatagram{
+	datagram = &api.SubscribeDatagram{
+		BaseDatagram: api.BaseDatagram{
 			Type: "subscribe",
 		},
 		Content:  subscriptionContent,
@@ -70,7 +71,7 @@ func maintainSubscription(connection *IntegrationModuleConnection, subscriptionC
 		// Check subscription is active
 		for range time.Tick(time.Second * time.Duration(checkInterval)) {
 
-			var lastDatagram IDatagram
+			var lastDatagram api.IDatagram
 			switch subscriptionContent {
 			case "vehicles":
 				if connection.LastOnUpdateVehiclesDatagram != nil {
@@ -86,7 +87,7 @@ func maintainSubscription(connection *IntegrationModuleConnection, subscriptionC
 				break
 			}
 
-			lastUpdateTime, err := time.Parse(TimestampFormat, lastDatagram.GetTimestamp())
+			lastUpdateTime, err := time.Parse(api.TimestampFormat, lastDatagram.GetTimestamp())
 			if err != nil {
 				break
 			}
@@ -127,16 +128,16 @@ func simulateNotifications(connection *IntegrationModuleConnection, notification
 							level = "danger"
 						}
 
-						datagram := &HeadCollisionNotifyDatagram{
-							NotifyDatagram: NotifyDatagram{
-								BaseDatagram: BaseDatagram{
+						datagram := &api.HeadCollisionNotifyDatagram{
+							NotifyDatagram: api.NotifyDatagram{
+								BaseDatagram: api.BaseDatagram{
 									Type: "notify",
 								},
 								VehicleId:   vehicleA.Id,
 								Level:       level,
 								ContentType: "head_collision",
 							},
-							Content: HeadCollisionNotificationContent{
+							Content: api.HeadCollisionNotificationContent{
 								TargetVehicleId:      vehicleB.Id,
 								TimeToCollision:      float32(metersDistance / 100.0),
 								MaxSpeedExceededBy:   10,
@@ -145,16 +146,16 @@ func simulateNotifications(connection *IntegrationModuleConnection, notification
 						}
 						connection.WriteAcknowledgedDatagram(datagram, 2, true)
 
-						datagram = &HeadCollisionNotifyDatagram{
-							NotifyDatagram: NotifyDatagram{
-								BaseDatagram: BaseDatagram{
+						datagram = &api.HeadCollisionNotifyDatagram{
+							NotifyDatagram: api.NotifyDatagram{
+								BaseDatagram: api.BaseDatagram{
 									Type: "notify",
 								},
 								VehicleId:   vehicleB.Id,
 								Level:       level,
 								ContentType: "head_collision",
 							},
-							Content: HeadCollisionNotificationContent{
+							Content: api.HeadCollisionNotificationContent{
 								TargetVehicleId:      vehicleA.Id,
 								TimeToCollision:      float32(metersDistance / 100.0),
 								MaxSpeedExceededBy:   10,
@@ -175,16 +176,16 @@ func simulateNotifications(connection *IntegrationModuleConnection, notification
 							level = "danger"
 						}
 
-						datagram := &ChainCollisionNotifyDatagram{
-							NotifyDatagram: NotifyDatagram{
-								BaseDatagram: BaseDatagram{
+						datagram := &api.ChainCollisionNotifyDatagram{
+							NotifyDatagram: api.NotifyDatagram{
+								BaseDatagram: api.BaseDatagram{
 									Type: "notify",
 								},
 								VehicleId:   vehicleA.Id,
 								Level:       level,
 								ContentType: "chain_collision",
 							},
-							Content: ChainCollisionNotificationContent{
+							Content: api.ChainCollisionNotificationContent{
 								TargetVehicleId:     vehicleB.Id,
 								CurrentDistance:     float32(metersDistance),
 								RecommendedDistance: SafeDistance,
@@ -192,16 +193,16 @@ func simulateNotifications(connection *IntegrationModuleConnection, notification
 						}
 						connection.WriteAcknowledgedDatagram(datagram, 2, true)
 
-						datagram = &ChainCollisionNotifyDatagram{
-							NotifyDatagram: NotifyDatagram{
-								BaseDatagram: BaseDatagram{
+						datagram = &api.ChainCollisionNotifyDatagram{
+							NotifyDatagram: api.NotifyDatagram{
+								BaseDatagram: api.BaseDatagram{
 									Type: "notify",
 								},
 								VehicleId:   vehicleB.Id,
 								Level:       level,
 								ContentType: "chain_collision",
 							},
-							Content: ChainCollisionNotificationContent{
+							Content: api.ChainCollisionNotificationContent{
 								TargetVehicleId:     vehicleA.Id,
 								CurrentDistance:     float32(metersDistance),
 								RecommendedDistance: SafeDistance,
@@ -220,16 +221,16 @@ func simulateNotifications(connection *IntegrationModuleConnection, notification
 							level = "danger"
 						}
 
-						datagram := &CrossroadNotifyDatagram{
-							NotifyDatagram: NotifyDatagram{
-								BaseDatagram: BaseDatagram{
+						datagram := &api.CrossroadNotifyDatagram{
+							NotifyDatagram: api.NotifyDatagram{
+								BaseDatagram: api.BaseDatagram{
 									Type: "notify",
 								},
 								VehicleId:   vehicleA.Id,
 								Level:       level,
 								ContentType: "crossroad",
 							},
-							Content: CrossroadNotificationContent{
+							Content: api.CrossroadNotificationContent{
 								Text:       "Pojdeš prvý.",
 								Order:      1,
 								RightOfWay: true,
@@ -237,16 +238,16 @@ func simulateNotifications(connection *IntegrationModuleConnection, notification
 						}
 						connection.WriteAcknowledgedDatagram(datagram, 2, true)
 
-						datagram = &CrossroadNotifyDatagram{
-							NotifyDatagram: NotifyDatagram{
-								BaseDatagram: BaseDatagram{
+						datagram = &api.CrossroadNotifyDatagram{
+							NotifyDatagram: api.NotifyDatagram{
+								BaseDatagram: api.BaseDatagram{
 									Type: "notify",
 								},
 								VehicleId:   vehicleB.Id,
 								Level:       level,
 								ContentType: "crossroad",
 							},
-							Content: CrossroadNotificationContent{
+							Content: api.CrossroadNotificationContent{
 								Text:       "Pojdeš druhý.",
 								Order:      2,
 								RightOfWay: false,
@@ -265,31 +266,31 @@ func simulateNotifications(connection *IntegrationModuleConnection, notification
 							level = "danger"
 						}
 
-						datagram := &GenericNotifyDatagram{
-							NotifyDatagram: NotifyDatagram{
-								BaseDatagram: BaseDatagram{
+						datagram := &api.GenericNotifyDatagram{
+							NotifyDatagram: api.NotifyDatagram{
+								BaseDatagram: api.BaseDatagram{
 									Type: "notify",
 								},
 								VehicleId:   vehicleA.Id,
 								Level:       level,
 								ContentType: "generic",
 							},
-							Content: GenericNotificationContent{
+							Content: api.GenericNotificationContent{
 								Text: "Prajeme príjemnú jazdu.",
 							},
 						}
 						connection.WriteAcknowledgedDatagram(datagram, 2, true)
 
-						datagram = &GenericNotifyDatagram{
-							NotifyDatagram: NotifyDatagram{
-								BaseDatagram: BaseDatagram{
+						datagram = &api.GenericNotifyDatagram{
+							NotifyDatagram: api.NotifyDatagram{
+								BaseDatagram: api.BaseDatagram{
 									Type: "notify",
 								},
 								VehicleId:   vehicleB.Id,
 								Level:       level,
 								ContentType: "generic",
 							},
-							Content: GenericNotificationContent{
+							Content: api.GenericNotificationContent{
 								Text: "Prajeme príjemnú jazdu.",
 							},
 						}
