@@ -1,4 +1,4 @@
-package main
+package communication
 
 import (
 	"fmt"
@@ -11,7 +11,7 @@ import (
 )
 
 // Keeps the connection with Integration module alive and ensures there is a connection
-func sendKeepAlives(connection *IntegrationModuleConnection, interval float32) {
+func SendKeepAlives(connection *IntegrationModuleConnection, interval float32) {
 	for {
 		var datagram api.IDatagram
 
@@ -43,7 +43,7 @@ func sendKeepAlives(connection *IntegrationModuleConnection, interval float32) {
 }
 
 // Subscribes to the Integration Module and checks that it is live, subscriptionContent can be "vehicles" or "notifications"
-func maintainSubscription(connection *IntegrationModuleConnection, subscriptionContent string, subscriptionInterval float32, checkInterval float32) {
+func MaintainSubscription(connection *IntegrationModuleConnection, subscriptionContent string, subscriptionInterval float32, checkInterval float32) {
 	if connection == nil {
 		panic("Connection cannot be nil")
 	}
@@ -110,8 +110,8 @@ func simulateNotifications(connection *IntegrationModuleConnection, notification
 				vehicleB := vehicles[j]
 
 				_, km := geodist.HaversineDistance(
-					geodist.Coord{Lat: float64(vehicleA.Position.Lat), Lon: float64(vehicleA.Position.Lon)},
-					geodist.Coord{Lat: float64(vehicleB.Position.Lat), Lon: float64(vehicleB.Position.Lon)})
+					geodist.Coord{Lat: float64(vehicleA.Latitude), Lon: float64(vehicleA.Longitude)},
+					geodist.Coord{Lat: float64(vehicleB.Latitude), Lon: float64(vehicleB.Longitude)})
 
 				metersDistance := km * 1000.0
 

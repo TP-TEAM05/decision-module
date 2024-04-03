@@ -1,4 +1,4 @@
-package main
+package communication
 
 import (
 	"encoding/json"
@@ -26,12 +26,16 @@ type IntegrationModuleConnection struct {
 
 	// To check whether the subscription works
 	LastOnUpdateVehiclesDatagram      *api.UpdateVehiclesDatagram
+	LastOnUpdateVehicleDatagram       *api.UpdateVehicleDatagram
 	LastOnUpdateNotificationsDatagram *api.UpdateNotificationsDatagram
 
 	// Received datagrams
 	OnUpdateVehicles      chan api.UpdateVehiclesDatagram
+	OnUpdateVehicle       chan api.UpdateVehicleDatagram
 	OnUpdateNotifications chan api.UpdateNotificationsDatagram
 	OnArea                chan api.AreaDatagram
+
+	condVar *sync.Cond
 
 	// Maps indexes of sent diagrams to channels waiting for their acknowledgement
 	AcknowledgeWaiters map[int]chan bool
@@ -45,7 +49,8 @@ func NewIntegrationModuleConnection(addr *net.UDPAddr) *IntegrationModuleConnect
 		NextSendIndex:         0,
 		LastReceivedIndex:     -1,
 		AcknowledgeWaiters:    make(map[int]chan bool),
-		OnUpdateVehicles:      make(chan api.UpdateVehiclesDatagram, 20),      // TODO constant
+		OnUpdateVehicles:      make(chan api.UpdateVehiclesDatagram, 20), // TODO constant
+		OnUpdateVehicle:       make(chan api.UpdateVehicleDatagram, 20),
 		OnUpdateNotifications: make(chan api.UpdateNotificationsDatagram, 20), // TODO constant
 		OnArea:                make(chan api.AreaDatagram, 20),                // TODO constant
 		Quit:                  make(chan bool),
@@ -147,6 +152,19 @@ func (connection *IntegrationModuleConnection) ProcessDatagram(data []byte, safe
 		default:
 			<-connection.OnUpdateVehicles // Discard oldest
 			connection.OnUpdateVehicles <- updateVehiclesDatagram
+		}
+
+	case "update_vehicle_position":
+		var updateVehicleDatagram api.UpdateVehicleDatagram
+		_ = json.Unmarshal(data, &updateVehicleDatagram)
+		connection.LastOnUpdateVehicleDatagram = &updateVehicleDatagram
+
+		//redis.StoreCarData(updateVehicleDatagram.Vehicle.Vin, redis.JsonFromCar(updateVehicleDatagram.Vehicle))
+		select {
+		case connection.OnUpdateVehicle <- updateVehicleDatagram:
+		default:
+			<-connection.OnUpdateVehicle // Discard oldest
+			connection.OnUpdateVehicle <- updateVehicleDatagram
 		}
 
 	case "update_notifications":

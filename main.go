@@ -1,7 +1,11 @@
 package main
 
 import (
-	database "decision-module/services"
+	"decision-module/services"
+	//communication "decision-module/services/communication"
+	"decision-module/services/communication"
+	"decision-module/services/decisions"
+	// decisions "decision-module/services/decisions"
 	"fmt"
 	"log"
 	"net"
@@ -21,16 +25,21 @@ func main() {
 	port := 6060
 	serverAddress := net.UDPAddr{Port: port, IP: ips[0]}
 
-	connection := NewIntegrationModuleConnection(&serverAddress)
+	connection := communication.NewIntegrationModuleConnection(&serverAddress)
 	connection.Establish()
 
-	// Handle vehicle subscriptions
-	go maintainSubscription(connection, "live-updates", 5, 10)
+	decision := decisions.Subscription{
+		Connection: connection,
+	}
+	go decision.Start()
 
-	database.Init()
+	// Handle vehicle subscriptions
+	go communication.MaintainSubscription(connection, "live-updates", 5, 10)
+
+	services.Register()
 
 	// Send keep-alives and check whether subscription is active periodically
-	go sendKeepAlives(connection, 10)
+	go communication.SendKeepAlives(connection, 10)
 
 	// Debug for pprof
 	log.Println(http.ListenAndServe("localhost:5050", nil))
