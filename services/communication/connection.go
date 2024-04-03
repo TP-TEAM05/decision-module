@@ -1,19 +1,20 @@
 package communication
 
 import (
-	"decision-module/models"
 	"encoding/json"
 	"fmt"
 	"net"
 	"sync"
 	"time"
+
+	api "github.com/ReCoFIIT/integration-api"
 )
 
 type IConnection interface {
 	Establish()
 	ProcessDatagram(data []byte)
-	WriteDatagram(datagram models.IDatagram)
-	WriteAcknowledgedDatagram(datagram models.IDatagram, retries int) bool
+	WriteDatagram(datagram api.IDatagram)
+	WriteAcknowledgedDatagram(datagram api.IDatagram, retries int) bool
 }
 
 type IntegrationModuleConnection struct {
@@ -24,15 +25,15 @@ type IntegrationModuleConnection struct {
 	LastReceivedIndex int
 
 	// To check whether the subscription works
-	LastOnUpdateVehiclesDatagram      *models.UpdateVehiclesDatagram
-	LastOnUpdateVehicleDatagram       *models.UpdateVehicleDatagram
-	LastOnUpdateNotificationsDatagram *models.UpdateNotificationsDatagram
+	LastOnUpdateVehiclesDatagram      *api.UpdateVehiclesDatagram
+	LastOnUpdateVehicleDatagram       *api.UpdateVehicleDatagram
+	LastOnUpdateNotificationsDatagram *api.UpdateNotificationsDatagram
 
 	// Received datagrams
-	OnUpdateVehicles      chan models.UpdateVehiclesDatagram
-	OnUpdateVehicle       chan models.UpdateVehicleDatagram
-	OnUpdateNotifications chan models.UpdateNotificationsDatagram
-	OnArea                chan models.AreaDatagram
+	OnUpdateVehicles      chan api.UpdateVehiclesDatagram
+	OnUpdateVehicle       chan api.UpdateVehicleDatagram
+	OnUpdateNotifications chan api.UpdateNotificationsDatagram
+	OnArea                chan api.AreaDatagram
 
 	condVar *sync.Cond
 
@@ -48,10 +49,10 @@ func NewIntegrationModuleConnection(addr *net.UDPAddr) *IntegrationModuleConnect
 		NextSendIndex:         0,
 		LastReceivedIndex:     -1,
 		AcknowledgeWaiters:    make(map[int]chan bool),
-		OnUpdateVehicles:      make(chan models.UpdateVehiclesDatagram, 20), // TODO constant
-		OnUpdateVehicle:       make(chan models.UpdateVehicleDatagram, 20),
-		OnUpdateNotifications: make(chan models.UpdateNotificationsDatagram, 20), // TODO constant
-		OnArea:                make(chan models.AreaDatagram, 20),                // TODO constant
+		OnUpdateVehicles:      make(chan api.UpdateVehiclesDatagram, 20), // TODO constant
+		OnUpdateVehicle:       make(chan api.UpdateVehicleDatagram, 20),
+		OnUpdateNotifications: make(chan api.UpdateNotificationsDatagram, 20), // TODO constant
+		OnArea:                make(chan api.AreaDatagram, 20),                // TODO constant
 		Quit:                  make(chan bool),
 	}
 	var err error
@@ -90,13 +91,13 @@ func (connection *IntegrationModuleConnection) Establish() {
 	}()
 }
 
-func (connection *IntegrationModuleConnection) WriteDatagram(datagram models.IDatagram, safe bool) {
+func (connection *IntegrationModuleConnection) WriteDatagram(datagram api.IDatagram, safe bool) {
 	if safe {
 		connection.Lock()
 		defer connection.Unlock()
 	}
 
-	datagram.SetTimestamp(time.Now().UTC().Format(models.TimestampFormat))
+	datagram.SetTimestamp(time.Now().UTC().Format(api.TimestampFormat))
 	datagram.SetIndex(connection.NextSendIndex)
 
 	data, err := json.Marshal(datagram)
@@ -115,7 +116,7 @@ func (connection *IntegrationModuleConnection) ProcessDatagram(data []byte, safe
 	}
 
 	// Parse data to JSON
-	var datagram models.BaseDatagram
+	var datagram api.BaseDatagram
 	err := json.Unmarshal(data, &datagram)
 	if err != nil {
 		fmt.Print("Parsing JSON failed.")
@@ -130,7 +131,7 @@ func (connection *IntegrationModuleConnection) ProcessDatagram(data []byte, safe
 	switch datagram.Type {
 
 	case "acknowledge":
-		var acknowledgeDatagram models.AcknowledgeDatagram
+		var acknowledgeDatagram api.AcknowledgeDatagram
 		_ = json.Unmarshal(data, &acknowledgeDatagram)
 
 		// Check if anyone is waiting for this
@@ -143,7 +144,7 @@ func (connection *IntegrationModuleConnection) ProcessDatagram(data []byte, safe
 		}
 
 	case "update_vehicles":
-		var updateVehiclesDatagram models.UpdateVehiclesDatagram
+		var updateVehiclesDatagram api.UpdateVehiclesDatagram
 		_ = json.Unmarshal(data, &updateVehiclesDatagram)
 		connection.LastOnUpdateVehiclesDatagram = &updateVehiclesDatagram
 		select {
@@ -154,7 +155,7 @@ func (connection *IntegrationModuleConnection) ProcessDatagram(data []byte, safe
 		}
 
 	case "update_vehicle_position":
-		var updateVehicleDatagram models.UpdateVehicleDatagram
+		var updateVehicleDatagram api.UpdateVehicleDatagram
 		_ = json.Unmarshal(data, &updateVehicleDatagram)
 		connection.LastOnUpdateVehicleDatagram = &updateVehicleDatagram
 
@@ -167,7 +168,7 @@ func (connection *IntegrationModuleConnection) ProcessDatagram(data []byte, safe
 		}
 
 	case "update_notifications":
-		var updateNotificationsDatagram models.UpdateNotificationsDatagram
+		var updateNotificationsDatagram api.UpdateNotificationsDatagram
 		_ = json.Unmarshal(data, &updateNotificationsDatagram)
 		connection.LastOnUpdateNotificationsDatagram = &updateNotificationsDatagram
 		select {
@@ -178,7 +179,7 @@ func (connection *IntegrationModuleConnection) ProcessDatagram(data []byte, safe
 		}
 
 	case "area":
-		var areaDatagram models.AreaDatagram
+		var areaDatagram api.AreaDatagram
 		_ = json.Unmarshal(data, &areaDatagram)
 		select {
 		case connection.OnArea <- areaDatagram:
@@ -191,7 +192,7 @@ func (connection *IntegrationModuleConnection) ProcessDatagram(data []byte, safe
 	connection.LastReceivedIndex = datagram.Index
 }
 
-func (connection *IntegrationModuleConnection) WriteAcknowledgedDatagram(datagram models.IDatagram, retries int, safe bool) bool {
+func (connection *IntegrationModuleConnection) WriteAcknowledgedDatagram(datagram api.IDatagram, retries int, safe bool) bool {
 	remainingTries := retries
 	for remainingTries > 0 {
 		remainingTries--

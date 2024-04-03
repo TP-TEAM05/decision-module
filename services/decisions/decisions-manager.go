@@ -1,8 +1,9 @@
 package decisions
 
 import (
-	models "decision-module/models"
 	"decision-module/services/communication"
+
+	api "github.com/ReCoFIIT/integration-api"
 )
 
 type Subscription struct {
@@ -21,9 +22,9 @@ func (subscription *Subscription) WaitForUpdates() error {
 	for {
 		vehiclesDatagram := <-subscription.Connection.OnUpdateVehicle
 
-		var datagram = &models.UpdateVehicleDecisionDatagram{
-			BaseDatagram: models.BaseDatagram{Type: "decision_update"},
-			VehicleDecision: models.UpdateVehicleDecision{
+		var datagram = &api.UpdateVehicleDecisionDatagram{
+			BaseDatagram: api.BaseDatagram{Type: "decision_update"},
+			VehicleDecision: api.UpdateVehicleDecision{
 				Timestamp: vehiclesDatagram.Timestamp,
 				Vin:       vehiclesDatagram.Vehicle.Vin,
 			},

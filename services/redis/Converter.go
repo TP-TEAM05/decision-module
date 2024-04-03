@@ -4,13 +4,13 @@ import (
 	"encoding/json"
 	"fmt"
 
-	"decision-module/models"
+	api "github.com/ReCoFIIT/integration-api"
 )
 
-func CarsFromJson(vehicleDataStrings []string) []models.UpdateVehicleVehicle {
-	var vehicleData []models.UpdateVehicleVehicle
+func CarsFromJson(vehicleDataStrings []string) []api.UpdateVehicleVehicle {
+	var vehicleData []api.UpdateVehicleVehicle
 	for _, data := range vehicleDataStrings {
-		var vd models.UpdateVehicleVehicle
+		var vd api.UpdateVehicleVehicle
 		err := json.Unmarshal([]byte(data), &vd)
 		if err != nil {
 			fmt.Println("Error unmarshaling vehicle data:", err)
@@ -22,7 +22,7 @@ func CarsFromJson(vehicleDataStrings []string) []models.UpdateVehicleVehicle {
 	return vehicleData
 }
 
-func JsonFromCar(updateVehicleDatagram models.UpdateVehicleVehicle) []byte {
+func JsonFromCar(updateVehicleDatagram api.UpdateVehicleVehicle) []byte {
 	carJson, err := json.Marshal(updateVehicleDatagram)
 	if err != nil {
 		fmt.Println("Error marshaling JSON:", err)
