@@ -32,6 +32,7 @@ type IntegrationModuleConnection struct {
 	// Received datagrams
 	OnUpdateVehicles      chan api.UpdateVehiclesDatagram
 	OnUpdateVehicle       chan api.UpdateVehicleDatagram
+	OnDecisionUpdate      chan api.UpdateVehicleDecision
 	OnUpdateNotifications chan api.UpdateNotificationsDatagram
 	OnArea                chan api.AreaDatagram
 
@@ -51,6 +52,7 @@ func NewIntegrationModuleConnection(addr *net.UDPAddr) *IntegrationModuleConnect
 		AcknowledgeWaiters:    make(map[int]chan bool),
 		OnUpdateVehicles:      make(chan api.UpdateVehiclesDatagram, 20), // TODO constant
 		OnUpdateVehicle:       make(chan api.UpdateVehicleDatagram, 20),
+		OnDecisionUpdate:      make(chan api.UpdateVehicleDecision, 20),
 		OnUpdateNotifications: make(chan api.UpdateNotificationsDatagram, 20), // TODO constant
 		OnArea:                make(chan api.AreaDatagram, 20),                // TODO constant
 		Quit:                  make(chan bool),
@@ -160,12 +162,13 @@ func (connection *IntegrationModuleConnection) ProcessDatagram(data []byte, safe
 		connection.LastOnUpdateVehicleDatagram = &updateVehicleDatagram
 
 		//redis.StoreCarData(updateVehicleDatagram.Vehicle.Vin, redis.JsonFromCar(updateVehicleDatagram.Vehicle))
-		select {
-		case connection.OnUpdateVehicle <- updateVehicleDatagram:
-		default:
-			<-connection.OnUpdateVehicle // Discard oldest
-			connection.OnUpdateVehicle <- updateVehicleDatagram
-		}
+		SaveVehicle(connection, updateVehicleDatagram.Vehicle)
+		//select {
+		//case connection.OnUpdateVehicle <- updateVehicleDatagram:
+		//default:
+		//	<-connection.OnUpdateVehicle // Discard the oldest
+		//	connection.OnUpdateVehicle <- updateVehicleDatagram
+		//}
 
 	case "update_notifications":
 		var updateNotificationsDatagram api.UpdateNotificationsDatagram
