@@ -9,7 +9,8 @@ import (
 )
 
 type VehicleDatabase struct {
-	vehicles map[string]api.UpdateVehicleVehicle
+	vehicles   map[string]api.UpdateVehicleVehicle
+	lastUpdate map[string]time.Time // New field to store last update time for each vehicle
 }
 
 var db VehicleDatabase
@@ -28,6 +29,7 @@ func SaveVehicle(connection *IntegrationModuleConnection, vehicle api.UpdateVehi
 
 	if !isDbCreated {
 		db.vehicles = make(map[string]api.UpdateVehicleVehicle)
+		db.lastUpdate = make(map[string]time.Time) // Initialize the lastUpdate map
 		pidC = pid.Controller{
 			Config: pid.ControllerConfig{
 				ProportionalGain: 0.8,
@@ -37,8 +39,11 @@ func SaveVehicle(connection *IntegrationModuleConnection, vehicle api.UpdateVehi
 		}
 		isDbCreated = true
 	}
+
+	var elapsed time.Duration
+
 	_, err := GetVehicle(vehicle.Vin)
-	if err != nil {
+	if err != nil { // There are no records of this car in the database
 
 		/* JUST FOR USING WITH SIMULATOR */
 		if vehicle.Vin == "car1" {
@@ -46,7 +51,9 @@ func SaveVehicle(connection *IntegrationModuleConnection, vehicle api.UpdateVehi
 		}
 
 		db.vehicles[vehicle.Vin] = vehicle
-	} else {
+		db.lastUpdate[vehicle.Vin] = time.Now()
+		elapsed = 100 * time.Millisecond
+	} else { // There is already a record of this car in the database
 		delete(db.vehicles, vehicle.Vin)
 
 		/* JUST FOR USING WITH SIMULATOR */
@@ -55,8 +62,11 @@ func SaveVehicle(connection *IntegrationModuleConnection, vehicle api.UpdateVehi
 		}
 
 		db.vehicles[vehicle.Vin] = vehicle
+		actualTime := time.Now()
+		elapsed = actualTime.Sub(db.lastUpdate[vehicle.Vin])
+		db.lastUpdate[vehicle.Vin] = actualTime
 	}
-	CreateDecision(connection, vehicle.Vin)
+	CreateDecision(connection, vehicle.Vin, elapsed)
 
 }
 
@@ -64,7 +74,7 @@ func VehicleCount() int {
 	return len(db.vehicles)
 }
 
-func CreateDecision(connection *IntegrationModuleConnection, vin string) {
+func CreateDecision(connection *IntegrationModuleConnection, vin string, elapsed time.Duration) {
 	vehicleCount := VehicleCount()
 	if vehicleCount == 2 {
 		var vehicles []api.UpdateVehicleVehicle
@@ -88,7 +98,7 @@ func CreateDecision(connection *IntegrationModuleConnection, vin string) {
 			pidC.Update(pid.ControllerInput{
 				ReferenceSignal:  float64(targetVehicle.Speed),
 				ActualSignal:     float64(followingVehicle.Speed),
-				SamplingInterval: 100 * time.Millisecond,
+				SamplingInterval: elapsed,
 			})
 			newSpeed := pidC.State.ControlSignal
 			strNewSpeed := fmt.Sprintf("%.3f", newSpeed)
@@ -110,6 +120,7 @@ func CreateDecision(connection *IntegrationModuleConnection, vin string) {
 
 			// TESTING
 			fmt.Println(message)
+			fmt.Println(elapsed)
 
 			// Sending update
 			var vehicleDecision api.UpdateVehicleDecision
