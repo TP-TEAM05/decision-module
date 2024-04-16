@@ -39,56 +39,24 @@ func SaveVehicle(connection *IntegrationModuleConnection, vehicle api.UpdateVehi
 	}
 	_, err := GetVehicle(vehicle.Vin)
 	if err != nil {
-		newVehicle := api.UpdateVehicleVehicle{
-			Id:                 vehicle.Id,
-			Vin:                vehicle.Vin,
-			IsControlledByUser: vehicle.IsControlledByUser,
-			Longitude:          vehicle.Longitude,
-			Latitude:           vehicle.Latitude,
-			GpsDirection:       vehicle.GpsDirection,
-			FrontUltrasonic:    vehicle.FrontUltrasonic,
-			FrontLidar:         vehicle.FrontLidar,
-			RearUltrasonic:     vehicle.RearUltrasonic,
-			Speed:              vehicle.Speed,
-			SpeedFrontLeft:     vehicle.SpeedFrontLeft,
-			SpeedFrontRight:    vehicle.SpeedFrontRight,
-			SpeedRearLeft:      vehicle.SpeedRearLeft,
-			SpeedRearRight:     vehicle.SpeedRearRight,
-		}
 
 		/* JUST FOR USING WITH SIMULATOR */
-		if newVehicle.Vin == "car1" {
-			newVehicle.IsControlledByUser = true
+		if vehicle.Vin == "car1" {
+			vehicle.IsControlledByUser = true
 		}
 
-		db.vehicles[vehicle.Vin] = newVehicle
+		db.vehicles[vehicle.Vin] = vehicle
 	} else {
 		delete(db.vehicles, vehicle.Vin)
-		newVehicle := api.UpdateVehicleVehicle{
-			Id:                 vehicle.Id,
-			Vin:                vehicle.Vin,
-			IsControlledByUser: vehicle.IsControlledByUser,
-			Longitude:          vehicle.Longitude,
-			Latitude:           vehicle.Latitude,
-			GpsDirection:       vehicle.GpsDirection,
-			FrontUltrasonic:    vehicle.FrontUltrasonic,
-			FrontLidar:         vehicle.FrontLidar,
-			RearUltrasonic:     vehicle.RearUltrasonic,
-			Speed:              vehicle.Speed,
-			SpeedFrontLeft:     vehicle.SpeedFrontLeft,
-			SpeedFrontRight:    vehicle.SpeedFrontRight,
-			SpeedRearLeft:      vehicle.SpeedRearLeft,
-			SpeedRearRight:     vehicle.SpeedRearRight,
-		}
 
 		/* JUST FOR USING WITH SIMULATOR */
-		if newVehicle.Vin == "car1" {
-			newVehicle.IsControlledByUser = true
+		if vehicle.Vin == "car1" {
+			vehicle.IsControlledByUser = true
 		}
 
-		db.vehicles[vehicle.Vin] = newVehicle
+		db.vehicles[vehicle.Vin] = vehicle
 	}
-	AdjustSpeed(connection)
+	CreateDecision(connection, vehicle.Vin)
 
 }
 
@@ -96,102 +64,56 @@ func VehicleCount() int {
 	return len(db.vehicles)
 }
 
-func AdjustSpeed(connection *IntegrationModuleConnection) {
+func CreateDecision(connection *IntegrationModuleConnection, vin string) {
 	vehicleCount := VehicleCount()
 	if vehicleCount == 2 {
 		var vehicles []api.UpdateVehicleVehicle
 		for _, vehicle := range db.vehicles {
 			vehicles = append(vehicles, vehicle)
 		}
-		if vehicles[1].IsControlledByUser {
-			// fmt.Println("Vehicle 0 is following Vehicle 1")
+
+		var targetVehicle api.UpdateVehicleVehicle
+		var followingVehicle api.UpdateVehicleVehicle
+
+		if vehicles[0].IsControlledByUser {
+			targetVehicle = vehicles[0]
+			followingVehicle = vehicles[1]
+		} else {
+			targetVehicle = vehicles[1]
+			followingVehicle = vehicles[0]
+		}
+
+		if vin == followingVehicle.Vin {
+			// Calculate new speed using PID-Controller
 			pidC.Update(pid.ControllerInput{
-				ReferenceSignal:  float64(vehicles[1].Speed),
-				ActualSignal:     float64(vehicles[0].Speed),
+				ReferenceSignal:  float64(targetVehicle.Speed),
+				ActualSignal:     float64(followingVehicle.Speed),
 				SamplingInterval: 100 * time.Millisecond,
 			})
-
-			// Calculate new Speed
-			newVehicle0Speed := pidC.State.ControlSignal
-			// To String
-			strNewVehicle0Speed := fmt.Sprintf("%.3f", newVehicle0Speed)
-			message := "<"
+			newSpeed := pidC.State.ControlSignal
+			strNewSpeed := fmt.Sprintf("%.3f", newSpeed)
 			pidC.Reset()
 
-			// States for Stanley
-			currentState := State{Longitude: float64(vehicles[0].Longitude), Latitude: float64(vehicles[0].Latitude), Direction: float64(vehicles[0].GpsDirection * degreeToRadian), Velocity: float64(vehicles[0].Speed)}
-			targetState := State{Longitude: float64(vehicles[1].Longitude), Latitude: float64(vehicles[1].Latitude), Direction: float64(vehicles[1].GpsDirection * degreeToRadian), Velocity: float64(vehicles[1].Speed)}
+			// Calculate new angle (in degrees) using Stanley-Lateral-Control
+			newAngle := StanleyLateralControl(targetVehicle, followingVehicle)
+			absNewAngle := math.Abs(newAngle)
+			proportionalNewAngle := absNewAngle / 35.0
+			strProportionalNewAngle := fmt.Sprintf("%.3f", proportionalNewAngle)
 
-			// Calculate Stanley
-			desiredSteeringAngle := StanleyControl(currentState, targetState)
-			// To degrees
-			desiredDegrees := desiredSteeringAngle * 180.0 / math.Pi
-			// To absolute value
-			desiredDegreesAbs := math.Abs(desiredDegrees)
-			// To proportion
-			desiredDegreesProportion := desiredDegreesAbs / 35
-			// To string
-			strDesiredDegreesProportion := fmt.Sprintf("%.3f", desiredDegreesProportion)
-
-			if desiredDegrees < 0 {
-				message += "1" + "," + strNewVehicle0Speed + "," + strDesiredDegreesProportion + ">"
+			// Create decision message
+			message := "<"
+			if newAngle < 0 {
+				message += "1" + "," + strNewSpeed + "," + strProportionalNewAngle + ">"
 			} else {
-				message += "0" + "," + strNewVehicle0Speed + "," + strDesiredDegreesProportion + ">"
+				message += "0" + "," + strNewSpeed + "," + strProportionalNewAngle + ">"
 			}
 
+			// TESTING
 			fmt.Println(message)
 
 			// Sending update
 			var vehicleDecision api.UpdateVehicleDecision
-			vehicleDecision.Vin = vehicles[0].Vin
-			vehicleDecision.Message = message
-
-			select {
-			case connection.OnDecisionUpdate <- vehicleDecision:
-			default:
-				<-connection.OnDecisionUpdate // Discard the oldest
-				connection.OnDecisionUpdate <- vehicleDecision
-			}
-		} else if vehicles[0].IsControlledByUser {
-			// fmt.Println("Vehicle 1 is following Vehicle 0")
-			pidC.Update(pid.ControllerInput{
-				ReferenceSignal:  float64(vehicles[0].Speed),
-				ActualSignal:     float64(vehicles[1].Speed),
-				SamplingInterval: 100 * time.Millisecond,
-			})
-
-			// Calculate new Speed
-			newVehicle1Speed := pidC.State.ControlSignal
-			// To String
-			strNewVehicle1Speed := fmt.Sprintf("%.3f", newVehicle1Speed)
-			message := "<"
-			pidC.Reset()
-
-			// States for Stanley
-			currentState := State{Longitude: float64(vehicles[1].Longitude), Latitude: float64(vehicles[1].Latitude), Direction: float64(vehicles[1].GpsDirection * degreeToRadian), Velocity: float64(vehicles[1].Speed)}
-			targetState := State{Longitude: float64(vehicles[0].Longitude), Latitude: float64(vehicles[0].Latitude), Direction: float64(vehicles[0].GpsDirection * degreeToRadian), Velocity: float64(vehicles[0].Speed)}
-
-			// Calculate Stanley
-			desiredSteeringAngle := StanleyControl(currentState, targetState)
-			// To degrees
-			desiredDegrees := desiredSteeringAngle * 180.0 / math.Pi
-			// To absolute value
-			desiredDegreesAbs := math.Abs(desiredDegrees)
-			// To proportion
-			desiredDegreesProportion := desiredDegreesAbs / 35
-			// To string
-			strDesiredDegreesProportion := fmt.Sprintf("%.3f", desiredDegreesProportion)
-
-			if desiredDegrees < 0 {
-				message += "1" + "," + strNewVehicle1Speed + "," + strDesiredDegreesProportion + ">"
-			} else {
-				message += "0" + "," + strNewVehicle1Speed + "," + strDesiredDegreesProportion + ">"
-			}
-
-			fmt.Println(message)
-
-			var vehicleDecision api.UpdateVehicleDecision
-			vehicleDecision.Vin = vehicles[1].Vin
+			vehicleDecision.Vin = followingVehicle.Vin
 			vehicleDecision.Message = message
 
 			select {
@@ -218,6 +140,12 @@ const (
 // State of the vehicle
 type State struct {
 	Longitude, Latitude, Direction, Velocity float64
+}
+
+func StanleyLateralControl(targetVehicle, followingVehicle api.UpdateVehicleVehicle) float64 {
+	currentState := State{Longitude: float64(followingVehicle.Longitude), Latitude: float64(followingVehicle.Latitude), Direction: float64(followingVehicle.GpsDirection * degreeToRadian), Velocity: float64(followingVehicle.Speed)}
+	targetState := State{Longitude: float64(targetVehicle.Longitude), Latitude: float64(targetVehicle.Latitude), Direction: float64(targetVehicle.GpsDirection * degreeToRadian), Velocity: float64(targetVehicle.Speed)}
+	return StanleyControl(currentState, targetState) * 180.0 / math.Pi
 }
 
 // StanleyControl Stanley lateral controller
