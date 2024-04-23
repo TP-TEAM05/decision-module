@@ -27,12 +27,10 @@ type IntegrationModuleConnection struct {
 	// To check whether the subscription works
 	LastOnUpdateVehiclesDatagram      *api.UpdateVehiclesDatagram
 	LastOnUpdateVehicleDatagram       *api.UpdateVehicleDatagram
-	LastOnUpdateNotificationsDatagram *api.UpdateNotificationsDatagram
 
 	// Received datagrams
 	OnUpdateVehicles      chan api.UpdateVehiclesDatagram
 	OnUpdateVehicle       chan api.UpdateVehicleDatagram
-	OnUpdateNotifications chan api.UpdateNotificationsDatagram
 	OnArea                chan api.AreaDatagram
 
 	condVar *sync.Cond
@@ -51,7 +49,6 @@ func NewIntegrationModuleConnection(addr *net.UDPAddr) *IntegrationModuleConnect
 		AcknowledgeWaiters:    make(map[int]chan bool),
 		OnUpdateVehicles:      make(chan api.UpdateVehiclesDatagram, 20), // TODO constant
 		OnUpdateVehicle:       make(chan api.UpdateVehicleDatagram, 20),
-		OnUpdateNotifications: make(chan api.UpdateNotificationsDatagram, 20), // TODO constant
 		OnArea:                make(chan api.AreaDatagram, 20),                // TODO constant
 		Quit:                  make(chan bool),
 	}
@@ -165,17 +162,6 @@ func (connection *IntegrationModuleConnection) ProcessDatagram(data []byte, safe
 		default:
 			<-connection.OnUpdateVehicle // Discard oldest
 			connection.OnUpdateVehicle <- updateVehicleDatagram
-		}
-
-	case "update_notifications":
-		var updateNotificationsDatagram api.UpdateNotificationsDatagram
-		_ = json.Unmarshal(data, &updateNotificationsDatagram)
-		connection.LastOnUpdateNotificationsDatagram = &updateNotificationsDatagram
-		select {
-		case connection.OnUpdateNotifications <- updateNotificationsDatagram:
-		default:
-			<-connection.OnUpdateNotifications // Discard oldest
-			connection.OnUpdateNotifications <- updateNotificationsDatagram
 		}
 
 	case "area":
