@@ -25,13 +25,16 @@ The Decision Module processes the following car data:
 - `Speed`: The current speed of the car.
 - `SpeedFrontLeft`, `SpeedFrontRight`, `SpeedRearLeft`: The speeds of the car's front left, front right, and rear left wheels.
 
-## Decision Making
-
-The Decision Module uses the processed data to make decisions. The exact decision-making process depends on the specific requirements and can involve complex algorithms, machine learning models, or simple rule-based systems.
-
 ## Subscription to Messages
 
-To subscribe to messages, you need to create an instance of the `Subscription` struct and call its `Start` method. The `Start` method internally calls the `WaitForUpdates` method, which listens for updates from the car-integration module on the `OnUpdateVehicle` channel.
+To subscribe to messages, you need to create an instance of the `Subscription` struct and call its `Start` method. The `Start` method internally calls the `WaitForUpdates` method, which listens for updates from the car-integration module on the `OnUpdateVehicle` channel. The subscrption has different modes and content:
+
+- **Live Updates**: Sends every update from the car as soon as it receives it.
+- **Periodic Updates**: Sends the data only at periodic intervals that can be specified in the subscription 
+
+In case of periodic updates, topic needs to be specified:
+- **Car**
+- **Network updates** 
 
 ## Sending Decision Updates
 
