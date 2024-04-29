@@ -46,9 +46,9 @@ func SaveVehicle(connection *IntegrationModuleConnection, vehicle api.UpdateVehi
 	if err != nil { // There are no records of this car in the database
 
 		/* JUST FOR USING WITH SIMULATOR */
-		if vehicle.Vin == "car1" {
-			vehicle.IsControlledByUser = true
-		}
+		// if vehicle.Vin == "car1" {
+		//	vehicle.IsControlledByUser = true
+		// }
 
 		db.vehicles[vehicle.Vin] = vehicle
 		db.lastUpdate[vehicle.Vin] = time.Now()
@@ -57,9 +57,9 @@ func SaveVehicle(connection *IntegrationModuleConnection, vehicle api.UpdateVehi
 		delete(db.vehicles, vehicle.Vin)
 
 		/* JUST FOR USING WITH SIMULATOR */
-		if vehicle.Vin == "car1" {
-			vehicle.IsControlledByUser = true
-		}
+		// if vehicle.Vin == "car1" {
+		// 	vehicle.IsControlledByUser = true
+		// }
 
 		db.vehicles[vehicle.Vin] = vehicle
 		actualTime := time.Now()
