@@ -25,16 +25,14 @@ type IntegrationModuleConnection struct {
 	LastReceivedIndex int
 
 	// To check whether the subscription works
-	LastOnUpdateVehiclesDatagram      *api.UpdateVehiclesDatagram
-	LastOnUpdateVehicleDatagram       *api.UpdateVehicleDatagram
-	LastOnUpdateNotificationsDatagram *api.UpdateNotificationsDatagram
+	LastOnUpdateVehiclesDatagram *api.UpdateVehiclesDatagram
+	LastOnUpdateVehicleDatagram  *api.UpdateVehicleDatagram
 
 	// Received datagrams
-	OnUpdateVehicles      chan api.UpdateVehiclesDatagram
-	OnUpdateVehicle       chan api.UpdateVehicleDatagram
-	OnDecisionUpdate      chan api.UpdateVehicleDecision
-	OnUpdateNotifications chan api.UpdateNotificationsDatagram
-	OnArea                chan api.AreaDatagram
+	OnUpdateVehicles chan api.UpdateVehiclesDatagram
+	OnUpdateVehicle  chan api.UpdateVehicleDatagram
+	OnDecisionUpdate chan api.UpdateVehicleDecision
+	OnArea           chan api.AreaDatagram
 
 	// Maps indexes of sent diagrams to channels waiting for their acknowledgement
 	AcknowledgeWaiters map[int]chan bool
@@ -44,16 +42,15 @@ type IntegrationModuleConnection struct {
 
 func NewIntegrationModuleConnection(addr *net.UDPAddr) *IntegrationModuleConnection {
 	connection := &IntegrationModuleConnection{
-		ServerAddress:         addr,
-		NextSendIndex:         0,
-		LastReceivedIndex:     -1,
-		AcknowledgeWaiters:    make(map[int]chan bool),
-		OnUpdateVehicles:      make(chan api.UpdateVehiclesDatagram, 20), // TODO constant
-		OnUpdateVehicle:       make(chan api.UpdateVehicleDatagram, 20),
-		OnDecisionUpdate:      make(chan api.UpdateVehicleDecision, 20),
-		OnUpdateNotifications: make(chan api.UpdateNotificationsDatagram, 20), // TODO constant
-		OnArea:                make(chan api.AreaDatagram, 20),                // TODO constant
-		Quit:                  make(chan bool),
+		ServerAddress:      addr,
+		NextSendIndex:      0,
+		LastReceivedIndex:  -1,
+		AcknowledgeWaiters: make(map[int]chan bool),
+		OnUpdateVehicles:   make(chan api.UpdateVehiclesDatagram, 20), // TODO constant
+		OnUpdateVehicle:    make(chan api.UpdateVehicleDatagram, 20),
+		OnDecisionUpdate:   make(chan api.UpdateVehicleDecision, 20),
+		OnArea:             make(chan api.AreaDatagram, 20), // TODO constant
+		Quit:               make(chan bool),
 	}
 	var err error
 	connection.UDPConn, err = net.DialUDP("udp", nil, connection.ServerAddress)
@@ -161,23 +158,6 @@ func (connection *IntegrationModuleConnection) ProcessDatagram(data []byte, safe
 
 		//redis.StoreCarData(updateVehicleDatagram.Vehicle.Vin, redis.JsonFromCar(updateVehicleDatagram.Vehicle))
 		SaveVehicle(connection, updateVehicleDatagram.Vehicle)
-		//select {
-		//case connection.OnUpdateVehicle <- updateVehicleDatagram:
-		//default:
-		//	<-connection.OnUpdateVehicle // Discard the oldest
-		//	connection.OnUpdateVehicle <- updateVehicleDatagram
-		//}
-
-	case "update_notifications":
-		var updateNotificationsDatagram api.UpdateNotificationsDatagram
-		_ = json.Unmarshal(data, &updateNotificationsDatagram)
-		connection.LastOnUpdateNotificationsDatagram = &updateNotificationsDatagram
-		select {
-		case connection.OnUpdateNotifications <- updateNotificationsDatagram:
-		default:
-			<-connection.OnUpdateNotifications // Discard oldest
-			connection.OnUpdateNotifications <- updateNotificationsDatagram
-		}
 
 	case "area":
 		var areaDatagram api.AreaDatagram
