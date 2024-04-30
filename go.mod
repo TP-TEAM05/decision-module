@@ -7,6 +7,7 @@ require (
 	github.com/jftuga/geodist v1.0.0
 	github.com/joho/godotenv v1.5.1
 	github.com/redis/go-redis/v9 v9.5.1
+	go.einride.tech/pid v0.1.2
 	gorm.io/driver/postgres v1.5.7
 	gorm.io/gorm v1.25.9
 )

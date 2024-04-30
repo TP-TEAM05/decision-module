@@ -20,13 +20,13 @@ func (subscription *Subscription) Start() error {
 
 func (subscription *Subscription) WaitForUpdates() error {
 	for {
-		vehiclesDatagram := <-subscription.Connection.OnUpdateVehicle
+		updateVehicleDecision := <-subscription.Connection.OnDecisionUpdate
 
 		var datagram = &api.UpdateVehicleDecisionDatagram{
 			BaseDatagram: api.BaseDatagram{Type: "decision_update"},
 			VehicleDecision: api.UpdateVehicleDecision{
-				Timestamp: vehiclesDatagram.Timestamp,
-				Vin:       vehiclesDatagram.Vehicle.Vin,
+				Vin:     updateVehicleDecision.Vin,
+				Message: updateVehicleDecision.Message,
 			},
 		}
 

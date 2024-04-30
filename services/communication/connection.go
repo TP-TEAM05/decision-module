@@ -25,15 +25,14 @@ type IntegrationModuleConnection struct {
 	LastReceivedIndex int
 
 	// To check whether the subscription works
-	LastOnUpdateVehiclesDatagram      *api.UpdateVehiclesDatagram
-	LastOnUpdateVehicleDatagram       *api.UpdateVehicleDatagram
+	LastOnUpdateVehiclesDatagram *api.UpdateVehiclesDatagram
+	LastOnUpdateVehicleDatagram  *api.UpdateVehicleDatagram
 
 	// Received datagrams
-	OnUpdateVehicles      chan api.UpdateVehiclesDatagram
-	OnUpdateVehicle       chan api.UpdateVehicleDatagram
-	OnArea                chan api.AreaDatagram
-
-	condVar *sync.Cond
+	OnUpdateVehicles chan api.UpdateVehiclesDatagram
+	OnUpdateVehicle  chan api.UpdateVehicleDatagram
+	OnDecisionUpdate chan api.UpdateVehicleDecision
+	OnArea           chan api.AreaDatagram
 
 	// Maps indexes of sent diagrams to channels waiting for their acknowledgement
 	AcknowledgeWaiters map[int]chan bool
@@ -43,14 +42,15 @@ type IntegrationModuleConnection struct {
 
 func NewIntegrationModuleConnection(addr *net.UDPAddr) *IntegrationModuleConnection {
 	connection := &IntegrationModuleConnection{
-		ServerAddress:         addr,
-		NextSendIndex:         0,
-		LastReceivedIndex:     -1,
-		AcknowledgeWaiters:    make(map[int]chan bool),
-		OnUpdateVehicles:      make(chan api.UpdateVehiclesDatagram, 20), // TODO constant
-		OnUpdateVehicle:       make(chan api.UpdateVehicleDatagram, 20),
-		OnArea:                make(chan api.AreaDatagram, 20),                // TODO constant
-		Quit:                  make(chan bool),
+		ServerAddress:      addr,
+		NextSendIndex:      0,
+		LastReceivedIndex:  -1,
+		AcknowledgeWaiters: make(map[int]chan bool),
+		OnUpdateVehicles:   make(chan api.UpdateVehiclesDatagram, 20), // TODO constant
+		OnUpdateVehicle:    make(chan api.UpdateVehicleDatagram, 20),
+		OnDecisionUpdate:   make(chan api.UpdateVehicleDecision, 20),
+		OnArea:             make(chan api.AreaDatagram, 20), // TODO constant
+		Quit:               make(chan bool),
 	}
 	var err error
 	connection.UDPConn, err = net.DialUDP("udp", nil, connection.ServerAddress)
@@ -140,7 +140,7 @@ func (connection *IntegrationModuleConnection) ProcessDatagram(data []byte, safe
 			}
 		}
 
-	case "update_vehicles":
+	case "update_vehicle_decision":
 		var updateVehiclesDatagram api.UpdateVehiclesDatagram
 		_ = json.Unmarshal(data, &updateVehiclesDatagram)
 		connection.LastOnUpdateVehiclesDatagram = &updateVehiclesDatagram
@@ -157,12 +157,7 @@ func (connection *IntegrationModuleConnection) ProcessDatagram(data []byte, safe
 		connection.LastOnUpdateVehicleDatagram = &updateVehicleDatagram
 
 		//redis.StoreCarData(updateVehicleDatagram.Vehicle.Vin, redis.JsonFromCar(updateVehicleDatagram.Vehicle))
-		select {
-		case connection.OnUpdateVehicle <- updateVehicleDatagram:
-		default:
-			<-connection.OnUpdateVehicle // Discard oldest
-			connection.OnUpdateVehicle <- updateVehicleDatagram
-		}
+		SaveVehicle(connection, updateVehicleDatagram.Vehicle)
 
 	case "area":
 		var areaDatagram api.AreaDatagram
