@@ -36,8 +36,6 @@ type IntegrationModuleConnection struct {
 	OnUpdateNotifications chan api.UpdateNotificationsDatagram
 	OnArea                chan api.AreaDatagram
 
-	condVar *sync.Cond
-
 	// Maps indexes of sent diagrams to channels waiting for their acknowledgement
 	AcknowledgeWaiters map[int]chan bool
 
@@ -145,7 +143,7 @@ func (connection *IntegrationModuleConnection) ProcessDatagram(data []byte, safe
 			}
 		}
 
-	case "update_vehicles":
+	case "update_vehicle_decision":
 		var updateVehiclesDatagram api.UpdateVehiclesDatagram
 		_ = json.Unmarshal(data, &updateVehiclesDatagram)
 		connection.LastOnUpdateVehiclesDatagram = &updateVehiclesDatagram
