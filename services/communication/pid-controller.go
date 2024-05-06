@@ -99,22 +99,14 @@ func CreateDecision(connection *IntegrationModuleConnection, vin string, elapsed
 				SamplingInterval: elapsed,
 			})
 			newSpeed := pidC.State.ControlSignal
-			strNewSpeed := fmt.Sprintf("%.3f", newSpeed)
 			pidC.Reset()
 
 			// Calculate new angle (in degrees) using Stanley-Lateral-Control
 			newAngle := StanleyLateralControl(targetVehicle, followingVehicle)
-			absNewAngle := math.Abs(newAngle)
-			proportionalNewAngle := absNewAngle / 35.0
-			strProportionalNewAngle := fmt.Sprintf("%.3f", proportionalNewAngle)
+			newAngle += 90.0
 
 			// Create decision message
-			message := "<"
-			if newAngle < 0 {
-				message += "1" + "," + strNewSpeed + "," + strProportionalNewAngle + ">"
-			} else {
-				message += "0" + "," + strNewSpeed + "," + strProportionalNewAngle + ">"
-			}
+			message := "<" + fmt.Sprintf("%.3f", newSpeed) + "," + fmt.Sprintf("%.3f", newAngle) + ">"
 
 			// TESTING
 			fmt.Println(message)
