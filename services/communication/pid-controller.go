@@ -99,6 +99,13 @@ func CreateDecision(connection *IntegrationModuleConnection, vin string, elapsed
 				SamplingInterval: elapsed,
 			})
 			newSpeed := pidC.State.ControlSignal
+
+			if newSpeed < 0 {
+				newSpeed = 0
+			}
+			if newSpeed > 10 {
+				newSpeed = 10
+			}
 			pidC.Reset()
 
 			// Calculate new angle (in degrees) using Stanley-Lateral-Control
@@ -106,7 +113,7 @@ func CreateDecision(connection *IntegrationModuleConnection, vin string, elapsed
 			newAngle += 90.0
 
 			// Create decision message
-			message := "<" + fmt.Sprintf("%.3f", newSpeed) + "," + fmt.Sprintf("%.3f", newAngle) + ">"
+			message := "<" + fmt.Sprintf("%.2f", newSpeed) + "," + fmt.Sprintf("%.0f", newAngle) + ">"
 
 			// TESTING
 			fmt.Println(message)
