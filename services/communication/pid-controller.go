@@ -112,6 +112,8 @@ func CreateDecision(connection *IntegrationModuleConnection, vin string, elapsed
 			newAngle := StanleyLateralControl(targetVehicle, followingVehicle)
 			newAngle += 90.0
 
+			// newAngle := MapRange(newAngle, -35.0, 35.0, 0.0, 180.0)
+
 			// Create decision message
 			message := "<" + fmt.Sprintf("%.2f", newSpeed) + "," + fmt.Sprintf("%.0f", newAngle) + ">"
 
@@ -132,6 +134,10 @@ func CreateDecision(connection *IntegrationModuleConnection, vin string, elapsed
 			}
 		}
 	}
+}
+
+func MapRange(value, inMin, inMax, outMin, outMax float64) float64 {
+	return outMin + (value-inMin)*(outMax-outMin)/(inMax-inMin)
 }
 
 const (
