@@ -99,6 +99,7 @@ func CreateDecision(connection *IntegrationModuleConnection, vin string, elapsed
 				SamplingInterval: elapsed,
 			})
 			newSpeed := pidC.State.ControlSignal
+			newSpeed += followingVehicle.Speed
 
 			if newSpeed < 0 {
 				newSpeed = 0
