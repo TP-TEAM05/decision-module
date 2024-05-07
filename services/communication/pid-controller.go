@@ -152,10 +152,10 @@ func StanleyLateralControl(targetVehicle, followingVehicle api.UpdateVehicleVehi
 // StanleyControl Stanley lateral controller
 func StanleyControl(currentState, targetState State) float64 {
 	// Convert longitude and latitude to x, y coordinates (for simplicity, consider a flat surface)
-	currentX := math.Cos(currentState.Latitude) * currentState.Longitude
-	currentY := math.Sin(currentState.Latitude) * currentState.Longitude
-	targetX := math.Cos(targetState.Latitude) * targetState.Longitude
-	targetY := math.Sin(targetState.Latitude) * targetState.Longitude
+	currentX := currentState.Latitude
+	currentY := currentState.Longitude
+	targetX := targetState.Latitude
+	targetY := targetState.Longitude
 
 	// Compute the cross-track error (distance between vehicle and reference path)
 	crossTrackError := math.Sqrt(math.Pow(currentX-targetX, 2) + math.Pow(currentY-targetY, 2))
