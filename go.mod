@@ -3,7 +3,7 @@ module decision-module
 go 1.22.0
 
 require (
-	github.com/ReCoFIIT/integration-api v1.1.0
+	github.com/ReCoFIIT/integration-api v1.2.1
 	github.com/jftuga/geodist v1.0.0
 	github.com/joho/godotenv v1.5.1
 	github.com/redis/go-redis/v9 v9.5.1
