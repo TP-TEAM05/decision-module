@@ -2,6 +2,8 @@ package redis
 
 import (
 	"context"
+	"os"
+	"strconv"
 
 	"github.com/getsentry/sentry-go"
 
@@ -10,12 +12,39 @@ import (
 
 var DB *r.Client
 
+const defaultRedisDB = 1 // Define the default DB number
+
 func Init() {
+	redisAddr := os.Getenv("REDIS_ADDR")
+	if redisAddr == "" {
+		redisAddr = "redis:6379" // Default address if not set in environment
+	}
+
+	redisPassword := os.Getenv("REDIS_PASSWORD") // Read password from env
+
+	redisDBStr := os.Getenv("REDIS_DB")
+	redisDB := defaultRedisDB
+	if redisDBStr != "" {
+		parsedDB, err := strconv.Atoi(redisDBStr)
+		if err == nil {
+			redisDB = parsedDB
+		} else {
+			// Log warning or handle error if DB number is invalid?
+			// For now, we'll stick to the defaultRedisDB
+		}
+	}
+
 	DB = r.NewClient(&r.Options{
-		Addr:     "redis:6379",
-		Password: "", // no password set
-		DB:       0,  // use default DB
+		Addr:     redisAddr,
+		Password: redisPassword,
+		DB:       redisDB,
 	})
+
+	if !HealthCheck() {
+		// Log or handle the error that Redis is not reachable on init
+		sentry.CaptureMessage("Failed to connect to Redis DB " + strconv.Itoa(redisDB) + " during initialization")
+		panic("Failed to initialize Redis connection")
+	}
 }
 
 func GetDB() *r.Client {
@@ -23,6 +52,10 @@ func GetDB() *r.Client {
 }
 
 func HealthCheck() bool {
+	if DB == nil {
+		sentry.CaptureMessage("Redis client is not initialized.")
+		return false
+	}
 	ctx := context.Background()
 	_, err := DB.Ping(ctx).Result()
 	if err != nil {

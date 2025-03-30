@@ -5,6 +5,8 @@ import (
 	"math"
 	"time"
 
+	"decision-module/services/redis"
+
 	api "github.com/ReCoFIIT/integration-api"
 	"github.com/getsentry/sentry-go"
 	"go.einride.tech/pid"
@@ -12,125 +14,172 @@ import (
 
 type VehicleDatabase struct {
 	vehicles   map[string]api.UpdateVehicleVehicle
-	lastUpdate map[string]time.Time // New field to store last update time for each vehicle
+	lastUpdate map[string]time.Time
 }
 
-var db VehicleDatabase
 var pidC pid.Controller
-var isDbCreated = false
 
+// GetVehicle retrieves vehicle data from Redis cache.
 func GetVehicle(vin string) (*api.UpdateVehicleVehicle, error) {
-	vehicle, ok := db.vehicles[vin]
-	if !ok {
-
-		error := fmt.Errorf("vehicle with VIN %s not found", vin)
-
-		sentry.CaptureException(error)
-		return nil, error
+	vehicle, err := redis.GetLatestVehicleData(vin)
+	if err != nil {
+		errorMsg := fmt.Sprintf("Error fetching vehicle %s from Redis: %v", vin, err)
+		fmt.Println(errorMsg)
+		sentry.CaptureMessage(errorMsg)
+		return nil, fmt.Errorf("vehicle with VIN %s not found or error retrieving: %w", vin, err)
 	}
-	return &vehicle, nil
+	if vehicle == nil {
+		errorMsg := fmt.Sprintf("Vehicle with VIN %s not found in Redis", vin)
+		sentry.CaptureMessage(errorMsg)
+		return nil, fmt.Errorf("vehicle with VIN %s not found", vin)
+	}
+	return vehicle, nil
 }
 
+// SaveVehicle saves the incoming vehicle data to Redis and triggers decision logic.
 func SaveVehicle(connection *IntegrationModuleConnection, vehicle api.UpdateVehicleVehicle) {
+	now := time.Now()
 
-	if !isDbCreated {
-		db.vehicles = make(map[string]api.UpdateVehicleVehicle)
-		db.lastUpdate = make(map[string]time.Time) // Initialize the lastUpdate map
-		pidC = pid.Controller{
-			Config: pid.ControllerConfig{
-				ProportionalGain: 0.8,
-				IntegralGain:     0.2,
-				DerivativeGain:   0.001,
-			},
-		}
-		isDbCreated = true
+	// 1. Get the previous update timestamp for calculating elapsed time
+	previousTimestamp, err := redis.GetLastUpdateTimestamp(vehicle.Vin)
+	if err != nil {
+		fmt.Printf("Warning: Could not get last update timestamp for %s: %v\n", vehicle.Vin, err)
+		sentry.CaptureException(fmt.Errorf("Could not get last update timestamp for %s: %w", vehicle.Vin, err))
 	}
 
+	// 2. Calculate elapsed time since last update for this VIN
 	var elapsed time.Duration
-
-	_, err := GetVehicle(vehicle.Vin)
-	if err != nil { // There are no records of this car in the database
-
-		db.vehicles[vehicle.Vin] = vehicle
-		db.lastUpdate[vehicle.Vin] = time.Now()
+	if !previousTimestamp.IsZero() {
+		elapsed = now.Sub(previousTimestamp)
+	} else {
 		elapsed = 100 * time.Millisecond
-	} else { // There is already a record of this car in the database
-		delete(db.vehicles, vehicle.Vin)
-
-		db.vehicles[vehicle.Vin] = vehicle
-		actualTime := time.Now()
-		elapsed = actualTime.Sub(db.lastUpdate[vehicle.Vin])
-		db.lastUpdate[vehicle.Vin] = actualTime
 	}
+
+	// 3. Store the new vehicle data and update timestamp in Redis
+	err = redis.SetLatestVehicleData(vehicle.Vin, vehicle)
+	if err != nil {
+		// Log the error, decision might be based on stale data if CreateDecision proceeds
+		errorMsg := fmt.Sprintf("Failed to save vehicle data to Redis for VIN %s: %v", vehicle.Vin, err)
+		fmt.Println(errorMsg)
+		sentry.CaptureException(fmt.Errorf(errorMsg))
+	}
+
+	// 4. Trigger the decision logic
 	CreateDecision(connection, vehicle.Vin, elapsed)
-
 }
 
+// VehicleCount retrieves the number of active vehicles from Redis.
 func VehicleCount() int {
-	return len(db.vehicles)
+	count, err := redis.GetActiveVehicleCount()
+	if err != nil {
+		// Log error, return 0 or handle appropriately
+		errorMsg := fmt.Sprintf("Failed to get vehicle count from Redis: %v", err)
+		fmt.Println(errorMsg)
+		sentry.CaptureMessage(errorMsg)
+		return 0
+	}
+	return count
 }
 
-func CreateDecision(connection *IntegrationModuleConnection, vin string, elapsed time.Duration) {
-	vehicleCount := VehicleCount()
-	if vehicleCount == 2 {
-		var vehicles []api.UpdateVehicleVehicle
-		for _, vehicle := range db.vehicles {
-			vehicles = append(vehicles, vehicle)
+func CreateDecision(connection *IntegrationModuleConnection, updatedVIN string, elapsed time.Duration) {
+	// Get all active VINs
+	activeVINs, err := redis.GetAllActiveVehicleVINs()
+	if err != nil {
+		errorMsg := fmt.Sprintf("Failed to get active VINs for decision making: %v", err)
+		fmt.Println(errorMsg)
+		return
+	}
+
+	vehicleCount := len(activeVINs)
+	if vehicleCount != 2 {
+		// Decision logic currently only supports exactly 2 vehicles
+		fmt.Printf("Decision logic requires 2 vehicles, found %d. Skipping decision.\n", vehicleCount)
+		return
+	}
+
+	// Get data for both vehicles from Redis
+	vehicle1, err1 := GetVehicle(activeVINs[0])
+	vehicle2, err2 := GetVehicle(activeVINs[1])
+
+	if err1 != nil || err2 != nil {
+		errorMsg := fmt.Sprintf("Failed to retrieve data for both vehicles (%s, %s) for decision: %v, %v", activeVINs[0], activeVINs[1], err1, err2)
+		fmt.Println(errorMsg)
+		sentry.CaptureMessage(errorMsg)
+		return
+	}
+
+	var targetVehicle *api.UpdateVehicleVehicle
+	var followingVehicle *api.UpdateVehicleVehicle
+
+	// Determine leader (target) and follower based on IsControlledByUser
+	if vehicle1.IsControlledByUser {
+		targetVehicle = vehicle1
+		followingVehicle = vehicle2
+	} else if vehicle2.IsControlledByUser {
+		targetVehicle = vehicle2
+		followingVehicle = vehicle1
+	} else {
+		// Ambiguous case: neither or both are user-controlled. Cannot determine roles.
+		fmt.Println("Cannot determine target/following vehicle: IsControlledByUser flag not set correctly on one vehicle.")
+		sentry.CaptureMessage("Ambiguous vehicle roles in CreateDecision")
+		return
+	}
+
+	// Only calculate and send a decision if the *following* vehicle was the one just updated
+	if updatedVIN == followingVehicle.Vin {
+		// Calculate new speed using PID-Controller
+		// Ensure PID controller is updated with the correct elapsed time
+		pidC.Update(pid.ControllerInput{
+			ReferenceSignal:  float64(targetVehicle.Speed),
+			ActualSignal:     float64(followingVehicle.Speed),
+			SamplingInterval: elapsed, // Use the calculated elapsed time
+		})
+		newSpeed := pidC.State.ControlSignal + float64(followingVehicle.Speed) // Apply control signal relative to current speed
+
+		// Clamp speed
+		if newSpeed < 0 {
+			newSpeed = 0
+		} else if newSpeed > 10 { // Assuming 10 is max speed
+			newSpeed = 10
+		}
+		pidC.Reset() // Reset PID state after calculation for next interval
+
+		// steeringAngleDegrees := StanleyLateralControl(*targetVehicle, *followingVehicle) // Pass dereferenced vehicles
+
+		// Map steering angle (-35 to +35) to a control message angle (e.g., 0-180)
+		// The "+ 90.0" is direct mapping where 0 steering = 90 control.
+
+		controlAngle := 90.0
+		// Clamp control angle if necessary (e.g., to 0-180)
+		if controlAngle < 0 {
+			controlAngle = 0
+		} else if controlAngle > 180 {
+			controlAngle = 180
 		}
 
-		var targetVehicle api.UpdateVehicleVehicle
-		var followingVehicle api.UpdateVehicleVehicle
+		// Create decision message (Format: "<SPEED,ANGLE>")
+		message := fmt.Sprintf("<%.2f,%.0f>", newSpeed, controlAngle)
 
-		if vehicles[0].IsControlledByUser {
-			targetVehicle = vehicles[0]
-			followingVehicle = vehicles[1]
-		} else {
-			targetVehicle = vehicles[1]
-			followingVehicle = vehicles[0]
+		// fmt.Printf("Decision for %s: Speed=%.2f, Angle=%.0f (Steering %.2f deg), Elapsed=%v\n",
+		// 	followingVehicle.Vin, newSpeed, controlAngle, steeringAngleDegrees, elapsed)
+
+		var vehicleDecision api.UpdateVehicleDecision
+		vehicleDecision.Vin = followingVehicle.Vin
+		vehicleDecision.Message = message
+
+		select {
+		case connection.OnDecisionUpdate <- vehicleDecision:
+			// fmt.Printf("Sent decision update for VIN %s: %s\n", vehicleDecision.Vin, vehicleDecision.Message)
+		default:
+			// Channel buffer is full, discard the oldest message and try again
+			<-connection.OnDecisionUpdate
+			connection.OnDecisionUpdate <- vehicleDecision
+			fmt.Printf("Decision update channel full. Discarded oldest, sent new for VIN %s\n", vehicleDecision.Vin)
+			sentry.CaptureMessage("Decision update channel was full.")
 		}
-
-		if vin == followingVehicle.Vin {
-			// Calculate new speed using PID-Controller
-			pidC.Update(pid.ControllerInput{
-				ReferenceSignal:  float64(targetVehicle.Speed),
-				ActualSignal:     float64(followingVehicle.Speed),
-				SamplingInterval: elapsed,
-			})
-			newSpeed := pidC.State.ControlSignal
-			newSpeed += float64(followingVehicle.Speed)
-
-			if newSpeed < 0 {
-				newSpeed = 0
-			}
-			if newSpeed > 10 {
-				newSpeed = 10
-			}
-			pidC.Reset()
-
-			// Calculate new angle (in degrees) using Stanley-Lateral-Control
-			newAngle := StanleyLateralControl(targetVehicle, followingVehicle)
-			newAngle += 90.0
-
-			// newAngle := MapRange(newAngle, -35.0, 35.0, 0.0, 180.0)
-
-			// Create decision message
-			message := "<" + fmt.Sprintf("%.2f", newSpeed) + "," + "90" + ">"
-
-			// TESTING
-			// fmt.Println(elapsed)
-
-			// Sending update
-			var vehicleDecision api.UpdateVehicleDecision
-			vehicleDecision.Vin = followingVehicle.Vin
-			vehicleDecision.Message = message
-
-			select {
-			case connection.OnDecisionUpdate <- vehicleDecision:
-			default:
-				<-connection.OnDecisionUpdate // Discard the oldest
-				connection.OnDecisionUpdate <- vehicleDecision
-			}
-		}
+	} else {
+		// The target vehicle was updated, no decision needed for the follower based on this update.
+		fmt.Printf("Target vehicle %s updated. No decision needed for follower %s.\n", updatedVIN, followingVehicle.Vin)
 	}
 }
 

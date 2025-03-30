@@ -5,29 +5,33 @@ import (
 	"fmt"
 
 	api "github.com/ReCoFIIT/integration-api"
+	"github.com/getsentry/sentry-go"
 )
 
-func CarsFromJson(vehicleDataStrings []string) []api.UpdateVehicleVehicle {
-	var vehicleData []api.UpdateVehicleVehicle
-	for _, data := range vehicleDataStrings {
-		var vd api.UpdateVehicleVehicle
-		err := json.Unmarshal([]byte(data), &vd)
-		if err != nil {
-			fmt.Println("Error unmarshaling vehicle data:", err)
-			continue
-		}
-		vehicleData = append(vehicleData, vd)
+// CarFromJson unmarshals a single vehicle data from JSON bytes.
+func CarFromJson(jsonData []byte) (*api.UpdateVehicleVehicle, error) {
+	if len(jsonData) == 0 {
+		return nil, fmt.Errorf("cannot unmarshal empty data")
 	}
-
-	return vehicleData
+	var vd api.UpdateVehicleVehicle
+	err := json.Unmarshal(jsonData, &vd)
+	if err != nil {
+		errorMsg := fmt.Sprintf("Error unmarshaling single vehicle data: %v. Data: %s", err, string(jsonData))
+		fmt.Println(errorMsg)
+		sentry.CaptureMessage(errorMsg)
+		return nil, err
+	}
+	return &vd, nil
 }
 
-func JsonFromCar(updateVehicleDatagram api.UpdateVehicleVehicle) []byte {
-	carJson, err := json.Marshal(updateVehicleDatagram)
+// JsonFromCar marshals a vehicle struct to JSON bytes.
+func JsonFromCar(vehicle api.UpdateVehicleVehicle) ([]byte, error) {
+	carJson, err := json.Marshal(vehicle)
 	if err != nil {
-		fmt.Println("Error marshaling JSON:", err)
-		return nil
+		errorMsg := fmt.Sprintf("Error marshaling vehicle to JSON: %v", err)
+		fmt.Println(errorMsg)
+		sentry.CaptureMessage(errorMsg)
+		return nil, err
 	}
-
-	return carJson
+	return carJson, nil
 }
