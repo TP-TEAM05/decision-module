@@ -8,6 +8,7 @@ import (
 	"time"
 
 	api "github.com/ReCoFIIT/integration-api"
+	"github.com/getsentry/sentry-go"
 )
 
 type IConnection interface {
@@ -71,9 +72,10 @@ func (connection *IntegrationModuleConnection) Establish() {
 			readBufferLength, err := connection.UDPConn.Read(readBuffer)
 			data := readBuffer[:readBufferLength]
 
-			fmt.Printf("Read a message %s ... \n", data[:min(len(data), 128)])
+			// fmt.Printf("Read a message %s ... \n", data[:min(len(data), 128)])
 			if err != nil {
 				fmt.Printf("Error reading message %v\n", err)
+				sentry.CaptureException(err)
 				continue
 			}
 
@@ -99,11 +101,12 @@ func (connection *IntegrationModuleConnection) WriteDatagram(datagram api.IDatag
 
 	data, err := json.Marshal(datagram)
 	if err != nil {
-		fmt.Printf("Error writing diagram %v\n", err)
+		error := fmt.Errorf("[Decision module]: Error marshalling datagram in WriteDatagram %v\n", err)
+		sentry.CaptureException(error)
 	}
 	_, _ = connection.UDPConn.Write(data)
 	connection.NextSendIndex++
-	fmt.Printf("Sending message to %v: %s\n", connection.ServerAddress, data[:min(len(data), 128)])
+	fmt.Printf("Sending message to %v: %s\n", connection.ServerAddress, data[:min(len(data), 256)])
 }
 
 func (connection *IntegrationModuleConnection) ProcessDatagram(data []byte, safe bool) {
@@ -119,12 +122,12 @@ func (connection *IntegrationModuleConnection) ProcessDatagram(data []byte, safe
 		fmt.Print("Parsing JSON failed.")
 		return
 	}
-	// TODO uncomment this
-	//if datagram.Index <= connection.LastReceivedIndex {
-	//	return
-	//}
 
-	// TODO more cases
+	// Throw away old datagrams
+	if datagram.Index <= connection.LastReceivedIndex {
+		return
+	}
+
 	switch datagram.Type {
 
 	case "acknowledge":

@@ -2,10 +2,12 @@ package communication
 
 import (
 	"fmt"
-	api "github.com/ReCoFIIT/integration-api"
-	"go.einride.tech/pid"
 	"math"
 	"time"
+
+	api "github.com/ReCoFIIT/integration-api"
+	"github.com/getsentry/sentry-go"
+	"go.einride.tech/pid"
 )
 
 type VehicleDatabase struct {
@@ -20,7 +22,11 @@ var isDbCreated = false
 func GetVehicle(vin string) (*api.UpdateVehicleVehicle, error) {
 	vehicle, ok := db.vehicles[vin]
 	if !ok {
-		return nil, fmt.Errorf("vehicle with VIN %s not found", vin)
+
+		error := fmt.Errorf("vehicle with VIN %s not found", vin)
+
+		sentry.CaptureException(error)
+		return nil, error
 	}
 	return &vehicle, nil
 }
@@ -45,19 +51,11 @@ func SaveVehicle(connection *IntegrationModuleConnection, vehicle api.UpdateVehi
 	_, err := GetVehicle(vehicle.Vin)
 	if err != nil { // There are no records of this car in the database
 
-		if vehicle.Vin == "C4RF117S7U0000001" {
-			vehicle.IsControlledByUser = true
-		}
-
 		db.vehicles[vehicle.Vin] = vehicle
 		db.lastUpdate[vehicle.Vin] = time.Now()
 		elapsed = 100 * time.Millisecond
 	} else { // There is already a record of this car in the database
 		delete(db.vehicles, vehicle.Vin)
-
-		if vehicle.Vin == "C4RF117S7U0000001" {
-			vehicle.IsControlledByUser = true
-		}
 
 		db.vehicles[vehicle.Vin] = vehicle
 		actualTime := time.Now()
@@ -116,11 +114,10 @@ func CreateDecision(connection *IntegrationModuleConnection, vin string, elapsed
 			// newAngle := MapRange(newAngle, -35.0, 35.0, 0.0, 180.0)
 
 			// Create decision message
-			message := "<" + fmt.Sprintf("%.2f", newSpeed) + "," + fmt.Sprintf("%.0f", newAngle) + ">"
+			message := "<" + fmt.Sprintf("%.2f", newSpeed) + "," + "90" + ">"
 
 			// TESTING
-			fmt.Println(message)
-			fmt.Println(elapsed)
+			// fmt.Println(elapsed)
 
 			// Sending update
 			var vehicleDecision api.UpdateVehicleDecision
