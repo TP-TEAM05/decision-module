@@ -2,24 +2,25 @@ package main
 
 import (
 	"decision-module/services"
-	//communication "decision-module/services/communication"
 	"decision-module/services/communication"
 	"decision-module/services/decisions"
-	// decisions "decision-module/services/decisions"
+
+	"github.com/getsentry/sentry-go"
+
 	"fmt"
-	"log"
 	"net"
-	"net/http"
-	"os"
 )
 
 func main() {
+	// --------- Register Services ---------------
+	services.Register()
 
 	// --------- Subscribe to Integration Module ---------------
 	ips, err := net.LookupIP("car-integration")
 	if err != nil || len(ips) == 0 {
-		fmt.Printf("Could not resolve or find hostname %v\n", err)
-		os.Exit(1)
+		error := fmt.Errorf("[Decision Module]: Could not connect to car-integration %v", err)
+		sentry.CaptureException(error)
+		panic(error)
 	}
 
 	port := 6060
@@ -31,16 +32,12 @@ func main() {
 	decision := decisions.Subscription{
 		Connection: connection,
 	}
-	go decision.Start()
 
-	// Handle vehicle subscriptions
+	// Subscribe to live data updates from vehicles
 	go communication.MaintainSubscription(connection, "live-updates", 5, 10)
-
-	services.Register()
 
 	// Send keep-alives and check whether subscription is active periodically
 	go communication.SendKeepAlives(connection, 10)
 
-	// Debug for pprof
-	log.Println(http.ListenAndServe("localhost:5050", nil))
+	decision.Start()
 }

@@ -119,7 +119,8 @@ func (connection *IntegrationModuleConnection) ProcessDatagram(data []byte, safe
 	var datagram api.BaseDatagram
 	err := json.Unmarshal(data, &datagram)
 	if err != nil {
-		fmt.Print("Parsing JSON failed.")
+		error := fmt.Errorf("[Decision module]: Error parsing JSON Datagram %v\n", err)
+		sentry.CaptureException(error)
 		return
 	}
 
@@ -162,15 +163,9 @@ func (connection *IntegrationModuleConnection) ProcessDatagram(data []byte, safe
 		//redis.StoreCarData(updateVehicleDatagram.Vehicle.Vin, redis.JsonFromCar(updateVehicleDatagram.Vehicle))
 		SaveVehicle(connection, updateVehicleDatagram.Vehicle)
 
-	case "area":
-		var areaDatagram api.AreaDatagram
-		_ = json.Unmarshal(data, &areaDatagram)
-		select {
-		case connection.OnArea <- areaDatagram:
-		default:
-			<-connection.OnArea // Discard oldest
-			connection.OnArea <- areaDatagram
-		}
+	default:
+		message := fmt.Sprintf("Unknown datagram type: %s\n", datagram.Type)
+		sentry.CaptureMessage(message)
 	}
 
 	connection.LastReceivedIndex = datagram.Index
