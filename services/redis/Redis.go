@@ -2,7 +2,8 @@ package redis
 
 import (
 	"context"
-	"fmt"
+
+	"github.com/getsentry/sentry-go"
 
 	r "github.com/redis/go-redis/v9"
 )
@@ -23,11 +24,10 @@ func GetDB() *r.Client {
 
 func HealthCheck() bool {
 	ctx := context.Background()
-	pong, err := DB.Ping(ctx).Result()
+	_, err := DB.Ping(ctx).Result()
 	if err != nil {
-		fmt.Println("Redis health check failed")
+		sentry.CaptureException(err)
 		return false
 	}
-	fmt.Println("Redis health check passed: ", pong)
 	return true
 }
