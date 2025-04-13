@@ -135,16 +135,20 @@ func CreateDecision(connection *IntegrationModuleConnection, elapsed time.Durati
 		// Minimum speed in km/h for the following vehicle
 		const minSpeedKmh float64 = 2.0
 
-		// Get lidar distance in cm
+		// Conservative distance for safety, we get the lowest value from the sensors
 		currentDistance := float64(followingVehicle.FrontLidar)
+		if float64(followingVehicle.FrontUltrasonic) < currentDistance {
+			currentDistance = float64(followingVehicle.FrontUltrasonic)
+		}
 
 		var newSpeed float64
 
-		if currentDistance < slowDownDistance {
+		if currentDistance < slowDownDistance && targetVehicle.Speed == 0 {
 			// Too close! Set speed to 0 immediately
 			newSpeed = 0
-		} else if currentDistance > slowDownDistance {
-			// In controlled distance zone between target and slow down threshold
+			pidC.Reset()
+			fmt.Println("Too close! Setting speed to 0.")
+		} else if currentDistance > slowDownDistance || targetVehicle.Speed > 0 {
 
 			// Calculate error (positive if too far, negative if too close)
 			distanceError := targetDistance - currentDistance
