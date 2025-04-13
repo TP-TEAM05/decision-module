@@ -106,7 +106,7 @@ func (connection *IntegrationModuleConnection) WriteDatagram(datagram api.IDatag
 	}
 	_, _ = connection.UDPConn.Write(data)
 	connection.NextSendIndex++
-	fmt.Printf("Sending message to %v: %s\n", connection.ServerAddress, data[:min(len(data), 256)])
+	// fmt.Printf("Sending message to %v: %s\n", connection.ServerAddress, data[:min(len(data), 256)])
 }
 
 func (connection *IntegrationModuleConnection) ProcessDatagram(data []byte, safe bool) {

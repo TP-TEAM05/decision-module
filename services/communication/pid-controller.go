@@ -65,7 +65,7 @@ func SaveVehicle(connection *IntegrationModuleConnection, vehicle api.UpdateVehi
 	}
 
 	// 4. Trigger the decision logic
-	CreateDecision(connection, vehicle.Vin, elapsed)
+	CreateDecision(connection, elapsed)
 }
 
 // VehicleCount retrieves the number of active vehicles from Redis.
@@ -81,7 +81,7 @@ func VehicleCount() int {
 	return count
 }
 
-func CreateDecision(connection *IntegrationModuleConnection, updatedVIN string, elapsed time.Duration) {
+func CreateDecision(connection *IntegrationModuleConnection, elapsed time.Duration) {
 	// Get all active VINs
 	activeVINs, err := redis.GetAllActiveVehicleVINs()
 	if err != nil {
@@ -125,32 +125,68 @@ func CreateDecision(connection *IntegrationModuleConnection, updatedVIN string, 
 		return
 	}
 
-	// Only calculate and send a decision if the *following* vehicle was the one just updated
-	if updatedVIN == followingVehicle.Vin {
-		// Calculate new speed using PID-Controller
-		// Ensure PID controller is updated with the correct elapsed time
-		pidC.Update(pid.ControllerInput{
-			ReferenceSignal:  float64(targetVehicle.Speed),
-			ActualSignal:     float64(followingVehicle.Speed),
-			SamplingInterval: elapsed, // Use the calculated elapsed time
-		})
-		newSpeed := pidC.State.ControlSignal + float64(followingVehicle.Speed) // Apply control signal relative to current speed
+	if followingVehicle.Vin != "" {
+		// Target distance between vehicles in cm
+		const targetDistance float64 = 30.0
 
-		// Clamp speed
+		// Distance at which we start slowing down (double the target distance)
+		const slowDownDistance float64 = 100.0
+
+		// Minimum speed in km/h for the following vehicle
+		const minSpeedKmh float64 = 2.0
+
+		// Get lidar distance in cm
+		currentDistance := float64(followingVehicle.FrontLidar)
+
+		var newSpeed float64
+
+		if currentDistance < slowDownDistance {
+			// Too close! Set speed to 0 immediately
+			newSpeed = 0
+		} else if currentDistance > slowDownDistance {
+			// In controlled distance zone between target and slow down threshold
+
+			// Calculate error (positive if too far, negative if too close)
+			distanceError := targetDistance - currentDistance
+
+			// Calculate new speed using PID-Controller for distance control
+			pidC.Update(pid.ControllerInput{
+				ReferenceSignal:  0,             // Target error is 0
+				ActualSignal:     distanceError, // Current error
+				SamplingInterval: elapsed,       // Use calculated elapsed time
+			})
+
+			// Get speed adjustment from PID
+			// Invert because positive error means we should slow down
+			speedAdjustment := -pidC.State.ControlSignal
+
+			baseSpeed := float64(targetVehicle.Speed)
+			if baseSpeed < minSpeedKmh {
+				baseSpeed = minSpeedKmh
+			}
+
+			// Calculate new speed based on target vehicle's speed
+			newSpeed = baseSpeed + speedAdjustment
+
+			fmt.Printf("PID adjustment: %.2f (error: %.2fcm)\n",
+				speedAdjustment, distanceError)
+
+			pidC.Reset()
+		}
+
+		// Ensure speed is not negative (no reverse capability)
 		if newSpeed < 0 {
 			newSpeed = 0
-		} else if newSpeed > 10 { // Assuming 10 is max speed
+		} else if newSpeed > 10 { // Assuming 10 km/h is max speed
 			newSpeed = 10
 		}
-		pidC.Reset() // Reset PID state after calculation for next interval
 
-		// steeringAngleDegrees := StanleyLateralControl(*targetVehicle, *followingVehicle) // Pass dereferenced vehicles
+		fmt.Printf("Final speed decision: %.2f km/h\n", newSpeed)
 
-		// Map steering angle (-35 to +35) to a control message angle (e.g., 0-180)
-		// The "+ 90.0" is direct mapping where 0 steering = 90 control.
-
+		// Keep steering straight for platooning
 		controlAngle := 90.0
-		// Clamp control angle if necessary (e.g., to 0-180)
+
+		// Clamp control angle if necessary
 		if controlAngle < 0 {
 			controlAngle = 0
 		} else if controlAngle > 180 {
@@ -159,9 +195,7 @@ func CreateDecision(connection *IntegrationModuleConnection, updatedVIN string, 
 
 		// Create decision message (Format: "<SPEED,ANGLE>")
 		message := fmt.Sprintf("<%.2f,%.0f>", newSpeed, controlAngle)
-
-		// fmt.Printf("Decision for %s: Speed=%.2f, Angle=%.0f (Steering %.2f deg), Elapsed=%v\n",
-		// 	followingVehicle.Vin, newSpeed, controlAngle, steeringAngleDegrees, elapsed)
+		fmt.Println("PID Control Signal:", message)
 
 		var vehicleDecision api.UpdateVehicleDecision
 		vehicleDecision.Vin = followingVehicle.Vin
@@ -169,7 +203,7 @@ func CreateDecision(connection *IntegrationModuleConnection, updatedVIN string, 
 
 		select {
 		case connection.OnDecisionUpdate <- vehicleDecision:
-			// fmt.Printf("Sent decision update for VIN %s: %s\n", vehicleDecision.Vin, vehicleDecision.Message)
+			fmt.Printf("Sent decision update for VIN %s\n", vehicleDecision.Vin)
 		default:
 			// Channel buffer is full, discard the oldest message and try again
 			<-connection.OnDecisionUpdate
@@ -179,7 +213,7 @@ func CreateDecision(connection *IntegrationModuleConnection, updatedVIN string, 
 		}
 	} else {
 		// The target vehicle was updated, no decision needed for the follower based on this update.
-		fmt.Printf("Target vehicle %s updated. No decision needed for follower %s.\n", updatedVIN, followingVehicle.Vin)
+		fmt.Printf("Target vehicle %s updated. No decision needed for follower %s.\n", targetVehicle.Vin, followingVehicle.Vin)
 	}
 }
 
@@ -242,69 +276,4 @@ func StanleyControl(currentState, targetState State) float64 {
 	}
 
 	return desiredSteeringAngle
-}
-
-func isVehicle1FollowingVehicle2(vehicle1, vehicle2 api.UpdateVehicleVehicle) bool {
-	bearing1to2 := bearing(vehicle1, vehicle2)
-	bearing2to1 := bearing(vehicle2, vehicle1)
-	relativeBearing := bearing1to2 - bearing2to1
-	distance := distanceBetween(vehicle1, vehicle2)
-
-	directionDiff := math.Abs(float64(vehicle1.GpsDirection - vehicle2.GpsDirection))
-	if directionDiff > 180 {
-		directionDiff = 360 - directionDiff
-	}
-
-	if distance <= 0.015 && directionDiff <= 10 {
-		if 0 <= vehicle1.GpsDirection && vehicle1.GpsDirection < 180 {
-			if 0 < relativeBearing {
-				return false
-			} else {
-				return true
-			}
-		} else {
-			if 0 < relativeBearing {
-				return true
-			} else {
-				return false
-			}
-		}
-	} else {
-		return false
-	}
-}
-
-func bearing(vehicle1, vehicle2 api.UpdateVehicleVehicle) float64 {
-
-	longitude1 := vehicle1.Longitude
-	longitude2 := vehicle2.Longitude
-	latitude1 := degreesToRadians(float64(vehicle1.Latitude))
-	latitude2 := degreesToRadians(float64(vehicle2.Latitude))
-
-	longDiff := degreesToRadians(float64(longitude2 - longitude1))
-	y := math.Sin(longDiff) * math.Cos(latitude2)
-	x := math.Cos(latitude1)*math.Sin(latitude2) - math.Sin(latitude1)*math.Cos(latitude2)*math.Cos(longDiff)
-
-	bearing := radiansToDegrees(math.Atan2(y, x)) + 360
-	return math.Mod(bearing, 360)
-}
-
-func distanceBetween(vehicle1, vehicle2 api.UpdateVehicleVehicle) float64 {
-	const earthRadius = 6371 // Earth radius in kilometers
-	dLat := degreesToRadians(float64(vehicle2.Latitude - vehicle1.Latitude))
-	dLon := degreesToRadians(float64(vehicle2.Longitude - vehicle1.Longitude))
-	a := math.Sin(dLat/2)*math.Sin(dLat/2) +
-		math.Cos(degreesToRadians(float64(vehicle1.Latitude)))*math.Cos(degreesToRadians(float64(vehicle2.Latitude)))*
-			math.Sin(dLon/2)*math.Sin(dLon/2)
-	c := 2 * math.Atan2(math.Sqrt(a), math.Sqrt(1-a))
-	distance := earthRadius * c
-	return distance
-}
-
-func degreesToRadians(deg float64) float64 {
-	return deg * (math.Pi / 180)
-}
-
-func radiansToDegrees(rad float64) float64 {
-	return rad * (180 / math.Pi)
 }
