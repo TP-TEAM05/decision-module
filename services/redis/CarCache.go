@@ -127,11 +127,36 @@ func GetAllActiveVehicleVINs() ([]string, error) {
 		return nil, err
 	}
 
-	vins := make([]string, len(keys))
-	for i, key := range keys {
-		vins[i] = key[len(vehicleKeyPrefix):] // Remove prefix to get VIN
+	// Check if the vehicles are active (less than 5 seconds old)
+	activeVINs := make([]string, 0)
+	for _, key := range keys {
+		timestampKey := vehicleTimestampPrefix + key[len(vehicleKeyPrefix):]
+		timestampStr, err := DB.Get(ctx, timestampKey).Result()
+		if err == r.Nil {
+			// No timestamp found, vehicle likely new or expired
+			continue
+		} else if err != nil {
+			errorMsg := fmt.Sprintf("Error retrieving timestamp from Redis for key %s: %v", key, err)
+			fmt.Println(errorMsg)
+			sentry.CaptureMessage(errorMsg)
+			continue
+		}
+		timestamp, err := time.Parse(time.RFC3339Nano, timestampStr)
+		if err != nil {
+			errorMsg := fmt.Sprintf("Error parsing timestamp '%s' for key %s: %v", timestampStr, key, err)
+			fmt.Println(errorMsg)
+			sentry.CaptureMessage(errorMsg)
+			continue
+		}
+		if time.Since(timestamp) < 5*time.Second {
+			activeVINs = append(activeVINs, key[len(vehicleKeyPrefix):]) // Remove prefix to get VIN
+		}
 	}
-	return vins, nil
+	if len(activeVINs) == 0 {
+		return nil, fmt.Errorf("no active vehicles found")
+	}
+	// Return the list of active VINs
+	return activeVINs, nil
 }
 
 // GetActiveVehicleCount returns the number of active vehicles.

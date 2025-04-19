@@ -12,10 +12,7 @@ import (
 	"go.einride.tech/pid"
 )
 
-type VehicleDatabase struct {
-	vehicles   map[string]api.UpdateVehicleVehicle
-	lastUpdate map[string]time.Time
-}
+var lastDecisionForVIN = make(map[string]time.Time)
 
 var pidC pid.Controller
 
@@ -125,7 +122,7 @@ func CreateDecision(connection *IntegrationModuleConnection, elapsed time.Durati
 		return
 	}
 
-	if followingVehicle.Vin != "" {
+	if followingVehicle.Vin != "" && targetVehicle.Vin != "" {
 		// Target distance between vehicles in cm
 		const targetDistance float64 = 30.0
 
@@ -133,7 +130,7 @@ func CreateDecision(connection *IntegrationModuleConnection, elapsed time.Durati
 		const slowDownDistance float64 = 100.0
 
 		// Minimum speed in km/h for the following vehicle
-		const minSpeedKmh float64 = 2.0
+		const minSpeedKmh float64 = 3.0
 
 		// Conservative distance for safety, we get the lowest value from the sensors
 		currentDistance := float64(followingVehicle.FrontLidar)
@@ -141,17 +138,16 @@ func CreateDecision(connection *IntegrationModuleConnection, elapsed time.Durati
 			currentDistance = float64(followingVehicle.FrontUltrasonic)
 		}
 
-		var newSpeed float64
+		var newSpeed float64 = 0
 
-		if currentDistance < slowDownDistance && targetVehicle.Speed == 0 {
+		if currentDistance <= slowDownDistance {
 			// Too close! Set speed to 0 immediately
 			newSpeed = 0
 			pidC.Reset()
-			fmt.Println("Too close! Setting speed to 0.")
-		} else if currentDistance > slowDownDistance || targetVehicle.Speed > 0 {
-
+			fmt.Printf("Too close! %.2f m Setting speed to 0.", currentDistance/100)
+		} else if currentDistance > slowDownDistance || float64(targetVehicle.Speed) > minSpeedKmh {
 			// Calculate error (positive if too far, negative if too close)
-			distanceError := targetDistance - currentDistance
+			distanceError := currentDistance - targetDistance
 
 			// Calculate new speed using PID-Controller for distance control
 			pidC.Update(pid.ControllerInput{
@@ -172,10 +168,8 @@ func CreateDecision(connection *IntegrationModuleConnection, elapsed time.Durati
 			// Calculate new speed based on target vehicle's speed
 			newSpeed = baseSpeed + speedAdjustment
 
-			fmt.Printf("PID adjustment: %.2f (error: %.2fcm)\n",
-				speedAdjustment, distanceError)
-
-			pidC.Reset()
+			fmt.Printf("PID adjustment: %.2f for %s (error: %.2fcm) | distance: %.2f m\n",
+				speedAdjustment, followingVehicle.Vin, distanceError, currentDistance/100)
 		}
 
 		// Ensure speed is not negative (no reverse capability)
@@ -184,8 +178,6 @@ func CreateDecision(connection *IntegrationModuleConnection, elapsed time.Durati
 		} else if newSpeed > 10 { // Assuming 10 km/h is max speed
 			newSpeed = 10
 		}
-
-		fmt.Printf("Final speed decision: %.2f km/h\n", newSpeed)
 
 		// Keep steering straight for platooning
 		controlAngle := 90.0
@@ -205,12 +197,18 @@ func CreateDecision(connection *IntegrationModuleConnection, elapsed time.Durati
 		vehicleDecision.Vin = followingVehicle.Vin
 		vehicleDecision.Message = message
 
+		// Rate limit decision updates to 10Hz
+		if lastDecisionForVIN[vehicleDecision.Vin].Add(100 * time.Millisecond).After(time.Now()) {
+			return
+		}
+
 		select {
 		case connection.OnDecisionUpdate <- vehicleDecision:
+			lastDecisionForVIN[vehicleDecision.Vin] = time.Now()
 			fmt.Printf("Sent decision update for VIN %s\n", vehicleDecision.Vin)
 		default:
 			// Channel buffer is full, discard the oldest message and try again
-			<-connection.OnDecisionUpdate
+			<-connection.OnDecisionUpdate // Channel buffer is full, discard the oldest message and try again
 			connection.OnDecisionUpdate <- vehicleDecision
 			fmt.Printf("Decision update channel full. Discarded oldest, sent new for VIN %s\n", vehicleDecision.Vin)
 			sentry.CaptureMessage("Decision update channel was full.")
