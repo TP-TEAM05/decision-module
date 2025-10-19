@@ -3,7 +3,7 @@ package decisions
 import (
 	"decision-module/services/communication"
 
-	api "github.com/ReCoFIIT/integration-api"
+	api "github.com/TP-TEAM05/integration-api"
 )
 
 type Subscription struct {

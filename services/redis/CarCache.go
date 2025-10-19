@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"time"
 
-	api "github.com/ReCoFIIT/integration-api"
+	api "github.com/TP-TEAM05/integration-api"
 	"github.com/getsentry/sentry-go"
 	r "github.com/redis/go-redis/v9"
 )

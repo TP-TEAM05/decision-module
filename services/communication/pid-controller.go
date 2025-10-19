@@ -7,7 +7,7 @@ import (
 
 	"decision-module/services/redis"
 
-	api "github.com/ReCoFIIT/integration-api"
+	api "github.com/TP-TEAM05/integration-api"
 	"github.com/getsentry/sentry-go"
 	"go.einride.tech/pid"
 )
